@@ -266,6 +266,49 @@ void main() {
     );
 
     testWidgets(
+      'full player resume-position toggle updates icon, tooltip, and persistence state',
+      (tester) async {
+        try {
+          final ids = await harness.seedLibrary([
+            sampleTrackInput(202, title: 'Long Lecture', durationMs: 3600000),
+          ]);
+          final saved = (await harness.db.libraryDao.getTrackById(ids.first))!;
+          await harness.playback.playFromSource(
+            sourceTracks: [Track.fromRow(saved)],
+            startTrackId: saved.id,
+            context: const PlaybackContext.library(),
+          );
+
+          await harness.pumpApp(tester, home: const FullPlayerScreen());
+
+          expect(find.byIcon(Icons.bookmark_border_rounded), findsOneWidget);
+          expect(find.byTooltip('Resume where you stopped'), findsOneWidget);
+
+          await tester.tap(find.byTooltip('Resume where you stopped'));
+          await tester.pumpAndSettle();
+
+          expect(find.byIcon(Icons.bookmark_rounded), findsOneWidget);
+          expect(find.byTooltip('Resume position on'), findsOneWidget);
+          expect(
+            harness.playback.currentSnapshot.resumePositionEnabled,
+            isTrue,
+          );
+
+          await tester.tap(find.byTooltip('Resume position on'));
+          await tester.pumpAndSettle();
+
+          expect(find.byIcon(Icons.bookmark_border_rounded), findsOneWidget);
+          expect(
+            harness.playback.currentSnapshot.resumePositionEnabled,
+            isFalse,
+          );
+        } finally {
+          await harness.drainTimers(tester);
+        }
+      },
+    );
+
+    testWidgets(
       'queue has no standalone navigation tab and opens inline sheet from full player without redirecting',
       (tester) async {
         harness.mediaStore.permissionStatus = AudioPermissionStatus.granted;

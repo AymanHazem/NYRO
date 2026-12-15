@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import '../../../core/database/daos/library_dao.dart';
 import '../domain/library_sort_mode.dart';
 import '../domain/track.dart';
@@ -8,6 +10,7 @@ class LibraryRepository {
   final LibraryDao _dao;
 
   static const String librarySortModePreferenceKey = 'library_sort_mode';
+  static const String resumePositionsPreferenceKey = 'resume_positions_json';
 
   Stream<List<Track>> watchOrderedTracks() {
     return _dao.watchAvailableTracksOrdered().map(
@@ -82,6 +85,34 @@ class LibraryRepository {
 
   Future<void> setLibrarySortMode(LibrarySortMode mode) {
     return _dao.setPreference(librarySortModePreferenceKey, mode.name);
+  }
+
+  Future<Map<int, int>> getResumePositions() async {
+    final raw = await _dao.getPreference(resumePositionsPreferenceKey);
+    if (raw == null || raw.isEmpty) return {};
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map) return {};
+      final result = <int, int>{};
+      for (final entry in decoded.entries) {
+        final trackId = int.tryParse('${entry.key}');
+        final posMs = entry.value;
+        if (trackId != null && posMs is int && posMs >= 0) {
+          result[trackId] = posMs;
+        }
+      }
+      return result;
+    } catch (_) {
+      return {};
+    }
+  }
+
+  Future<void> setResumePositions(Map<int, int> positions) {
+    final encoded = jsonEncode({
+      for (final entry in positions.entries)
+        '${entry.key}': entry.value < 0 ? 0 : entry.value,
+    });
+    return _dao.setPreference(resumePositionsPreferenceKey, encoded);
   }
 
   Future<bool> hasCompletedInitialScan() async {

@@ -380,6 +380,7 @@ void main() {
 
   test('restoreSavedState falls back to Library when saved playlist is deleted and clamps position', () async {
     final track = await _insertSampleTrack(libraryRepo, 41);
+    await libraryRepo.setResumePositions({track.id: 999999});
     await playbackRepo.saveState(
       currentTrackId: track.id,
       context: const PlaybackContext.playlist(playlistId: 'deleted-pl'),
@@ -398,6 +399,125 @@ void main() {
     );
     expect(handler.currentSnapshot.currentTrack?.id, track.id);
     expect(handler.currentSnapshot.isPlaying, isFalse);
+    expect(handler.currentSnapshot.resumePositionEnabled, isTrue);
     expect(handler.currentPosition, const Duration(milliseconds: 180000));
+  });
+
+  test('bookmarked tracks resume where stopped across app restarts and track switches while unbookmarked tracks start at zero', () async {
+    final t1 = await _insertSampleTrack(libraryRepo, 51);
+    final t2 = await _insertSampleTrack(libraryRepo, 52);
+    final t3 = await _insertSampleTrack(libraryRepo, 53);
+
+    // Default: unbookmarked track starts from 0:00 after switch and after reopen.
+    await handler.playFromSource(
+      sourceTracks: [t1, t2, t3],
+      startTrackId: t1.id,
+      context: const PlaybackContext.library(),
+    );
+    await handler.seek(const Duration(seconds: 65));
+    await handler.playFromSource(
+      sourceTracks: [t1, t2, t3],
+      startTrackId: t2.id,
+      context: const PlaybackContext.library(),
+    );
+    await handler.playFromSource(
+      sourceTracks: [t1, t2, t3],
+      startTrackId: t1.id,
+      context: const PlaybackContext.library(),
+    );
+    expect(handler.currentPosition, Duration.zero);
+    expect(handler.currentSnapshot.resumePositionEnabled, isFalse);
+
+    await handler.seek(const Duration(seconds: 65));
+    await handler.onTaskRemoved();
+
+    final reopenedDefault = MusicAudioHandler(
+      playbackRepository: playbackRepo,
+      libraryRepository: libraryRepo,
+      playlistRepository: PlaylistRepository(db.playlistDao),
+      engine: FakeAudioEngine(
+        defaultLoadedDuration: const Duration(minutes: 3),
+      ),
+    );
+    addTearDown(reopenedDefault.disposeHandler);
+
+    await reopenedDefault.restoreSavedState();
+    expect(reopenedDefault.currentSnapshot.currentTrack?.id, t1.id);
+    expect(reopenedDefault.currentSnapshot.resumePositionEnabled, isFalse);
+    expect(reopenedDefault.currentPosition, Duration.zero);
+
+    // Bookmark t1 at 75s, switch to t2 (bookmark t2 at 50s), switch to t3 (unbookmarked).
+    await reopenedDefault.seek(const Duration(seconds: 75));
+    expect(await reopenedDefault.toggleResumePosition(), isTrue);
+    expect(reopenedDefault.currentSnapshot.resumePositionEnabled, isTrue);
+
+    await reopenedDefault.playFromSource(
+      sourceTracks: [t1, t2, t3],
+      startTrackId: t2.id,
+      context: const PlaybackContext.library(),
+    );
+    expect(reopenedDefault.currentPosition, Duration.zero);
+    expect(reopenedDefault.currentSnapshot.resumePositionEnabled, isFalse);
+    await reopenedDefault.seek(const Duration(seconds: 50));
+    expect(await reopenedDefault.toggleResumePosition(), isTrue);
+
+    // Switch to unbookmarked t3 at 30s, then switch back to t1 and t2.
+    await reopenedDefault.skipToNext();
+    expect(reopenedDefault.currentSnapshot.currentTrack?.id, t3.id);
+    expect(reopenedDefault.currentPosition, Duration.zero);
+    expect(reopenedDefault.currentSnapshot.resumePositionEnabled, isFalse);
+    await reopenedDefault.seek(const Duration(seconds: 30));
+
+    // Returning to t1 via playFromSource resumes at 75s.
+    await reopenedDefault.playFromSource(
+      sourceTracks: [t1, t2, t3],
+      startTrackId: t1.id,
+      context: const PlaybackContext.library(),
+    );
+    expect(reopenedDefault.currentSnapshot.currentTrack?.id, t1.id);
+    expect(reopenedDefault.currentSnapshot.resumePositionEnabled, isTrue);
+    expect(reopenedDefault.currentPosition, const Duration(seconds: 75));
+
+    // Returning to t2 via skipToNext resumes at 50s.
+    await reopenedDefault.skipToNext();
+    expect(reopenedDefault.currentSnapshot.currentTrack?.id, t2.id);
+    expect(reopenedDefault.currentSnapshot.resumePositionEnabled, isTrue);
+    expect(reopenedDefault.currentPosition, const Duration(seconds: 50));
+
+    // Advance t2 to 90s and close app -> reopen restores t2 at 90s AND still remembers t1 at 75s.
+    await reopenedDefault.seek(const Duration(seconds: 90));
+    await reopenedDefault.onTaskRemoved();
+
+    final reopenedSaved = MusicAudioHandler(
+      playbackRepository: playbackRepo,
+      libraryRepository: libraryRepo,
+      playlistRepository: PlaylistRepository(db.playlistDao),
+      engine: FakeAudioEngine(
+        defaultLoadedDuration: const Duration(minutes: 3),
+      ),
+    );
+    addTearDown(reopenedSaved.disposeHandler);
+
+    await reopenedSaved.restoreSavedState();
+    expect(reopenedSaved.currentSnapshot.currentTrack?.id, t2.id);
+    expect(reopenedSaved.currentSnapshot.resumePositionEnabled, isTrue);
+    expect(reopenedSaved.currentPosition, const Duration(seconds: 90));
+
+    await reopenedSaved.playFromSource(
+      sourceTracks: [t1, t2, t3],
+      startTrackId: t1.id,
+      context: const PlaybackContext.library(),
+    );
+    expect(reopenedSaved.currentSnapshot.currentTrack?.id, t1.id);
+    expect(reopenedSaved.currentSnapshot.resumePositionEnabled, isTrue);
+    expect(reopenedSaved.currentPosition, const Duration(seconds: 75));
+
+    // Unbookmarking t1 makes it start from 0:00 next time it is played.
+    expect(await reopenedSaved.toggleResumePosition(), isFalse);
+    await reopenedSaved.skipToNext();
+    await reopenedSaved.skipToPrevious();
+    expect(reopenedSaved.currentSnapshot.currentTrack?.id, t1.id);
+    expect(reopenedSaved.currentSnapshot.resumePositionEnabled, isFalse);
+    expect(reopenedSaved.currentPosition, Duration.zero);
   });
 }

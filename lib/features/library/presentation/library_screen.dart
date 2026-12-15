@@ -188,6 +188,11 @@ class LibraryScreen extends ConsumerWidget {
                             onTrackTap: (track) {
                               if (uiState.isMultiSelect) {
                                 controller.toggleTrackSelection(track.id);
+                              } else if (ref
+                                      .read(activePlaybackTrackProvider)
+                                      .trackId ==
+                                  track.id) {
+                                context.push('/player');
                               } else {
                                 controller.playFromLibrary(
                                   visibleTracks,

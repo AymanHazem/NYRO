@@ -332,6 +332,19 @@ class FullPlayerScreen extends ConsumerWidget {
                               ),
                             ),
                           ),
+                          NyroModeToggleButton(
+                            icon: snapshot.resumePositionEnabled
+                                ? Icons.bookmark_rounded
+                                : Icons.bookmark_border_rounded,
+                            active: snapshot.resumePositionEnabled,
+                            tooltip: snapshot.resumePositionEnabled
+                                ? 'Resume position on'
+                                : 'Resume where you stopped',
+                            onPressed: () {
+                              HapticFeedback.selectionClick();
+                              handler.toggleResumePosition();
+                            },
+                          ),
                           IconButton(
                             tooltip: 'Add to playlist',
                             onPressed: () => showAddToPlaylistSheet(

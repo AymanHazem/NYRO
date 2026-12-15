@@ -4,7 +4,9 @@ import 'package:material_ui/material_ui.dart';
 import 'package:nyro/core/platform/media_store_channel.dart';
 import 'package:nyro/core/utils/text_direction_utils.dart';
 import 'package:nyro/features/library/presentation/library_controller.dart';
+import 'package:nyro/features/player/presentation/full_player_screen.dart';
 import 'package:nyro/shared/widgets/artwork_thumbnail.dart';
+import 'package:nyro/shared/widgets/track_tile.dart';
 
 import '../helpers/test_fixtures.dart';
 
@@ -304,6 +306,92 @@ void main() {
         );
 
         await harness.drainTimers(tester);
+      },
+    );
+
+    testWidgets(
+      'tapping the currently active track in library opens full player without restarting playback',
+      (tester) async {
+        try {
+          harness.mediaStore.permissionStatus = AudioPermissionStatus.granted;
+          await harness.seedLibrary([
+            sampleTrackInput(
+              701,
+              title: 'First Track',
+              durationMs: 210000,
+              dateAddedSeconds: 2000,
+            ),
+            sampleTrackInput(
+              702,
+              title: 'Second Track',
+              durationMs: 220000,
+              dateAddedSeconds: 1000,
+            ),
+          ]);
+
+          await harness.pumpApp(tester);
+
+          Finder libraryRow(String title) => find.descendant(
+            of: find.byType(TrackTile),
+            matching: find.text(title),
+          );
+
+          // First tap starts playback and stays on Library.
+          await tester.tap(libraryRow('First Track'));
+          await tester.pumpAndSettle();
+          expect(find.byType(FullPlayerScreen), findsNothing);
+          expect(harness.playback.currentSnapshot.isPlaying, isTrue);
+          expect(harness.audioEngine.loadedUris, hasLength(1));
+
+          // Advance mid-track, then tap the same playing track in Library.
+          const midPosition = Duration(seconds: 45);
+          await harness.playback.seek(midPosition);
+          await tester.pumpAndSettle();
+
+          await tester.tap(libraryRow('First Track'));
+          await tester.pumpAndSettle();
+
+          expect(find.byType(FullPlayerScreen), findsOneWidget);
+          expect(harness.audioEngine.loadedUris, hasLength(1));
+          expect(harness.audioEngine.position, midPosition);
+          expect(harness.playback.currentPosition, midPosition);
+          expect(harness.playback.currentSnapshot.isPlaying, isTrue);
+
+          // Close player, pause the track, and verify tapping it still opens player
+          // without resetting position to zero.
+          await tester.tap(find.byTooltip('Minimize player'));
+          await tester.pumpAndSettle();
+          expect(find.byType(FullPlayerScreen), findsNothing);
+
+          await harness.playback.pause();
+          await tester.pumpAndSettle();
+
+          await tester.tap(libraryRow('First Track'));
+          await tester.pumpAndSettle();
+
+          expect(find.byType(FullPlayerScreen), findsOneWidget);
+          expect(harness.audioEngine.loadedUris, hasLength(1));
+          expect(harness.audioEngine.position, midPosition);
+          expect(harness.playback.currentPosition, midPosition);
+
+          // Close player and tap a different track -> starts the new track on Library.
+          await tester.tap(find.byTooltip('Minimize player'));
+          await tester.pumpAndSettle();
+
+          await tester.tap(libraryRow('Second Track'));
+          await tester.pumpAndSettle();
+
+          expect(find.byType(FullPlayerScreen), findsNothing);
+          expect(harness.audioEngine.loadedUris, hasLength(2));
+          expect(
+            harness.playback.currentSnapshot.currentTrack?.title,
+            'Second Track',
+          );
+          expect(harness.audioEngine.position, Duration.zero);
+          expect(harness.playback.currentSnapshot.isPlaying, isTrue);
+        } finally {
+          await harness.drainTimers(tester);
+        }
       },
     );
   });

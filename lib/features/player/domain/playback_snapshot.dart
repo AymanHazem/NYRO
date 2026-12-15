@@ -17,6 +17,7 @@ class NyroPlaybackSnapshot {
     this.speed = AppConstants.defaultPlaybackSpeed,
     this.duration,
     this.error,
+    this.resumePositionEnabled = false,
   });
 
   final PlaybackQueue queue;
@@ -25,6 +26,7 @@ class NyroPlaybackSnapshot {
   final double speed;
   final Duration? duration;
   final PlaybackError? error;
+  final bool resumePositionEnabled;
 
   Track? get currentTrack => queue.currentTrack;
   bool get hasTrack => queue.currentTrack != null;
@@ -47,6 +49,7 @@ class NyroPlaybackSnapshot {
     bool clearDuration = false,
     PlaybackError? error,
     bool clearError = false,
+    bool? resumePositionEnabled,
   }) {
     return NyroPlaybackSnapshot(
       queue: queue ?? this.queue,
@@ -55,6 +58,8 @@ class NyroPlaybackSnapshot {
       speed: speed ?? this.speed,
       duration: clearDuration ? null : (duration ?? this.duration),
       error: clearError ? null : (error ?? this.error),
+      resumePositionEnabled:
+          resumePositionEnabled ?? this.resumePositionEnabled,
     );
   }
 }

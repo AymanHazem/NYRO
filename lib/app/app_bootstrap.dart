@@ -38,8 +38,12 @@ class BootstrapResult {
 Future<BootstrapResult> bootstrapNyro() async {
   WidgetsFlutterBinding.ensureInitialized();
 
+  // Edge-to-edge and system bar appearance are configured natively in
+  // MainActivity.onCreate(). Never await SystemChrome.setEnabledSystemUIMode()
+  // here: if AudioService starts the FlutterEngine headless before an Activity
+  // attaches, Android's PlatformChannel drops the call without replying and
+  // deadlocks main() before runApp().
   SystemChrome.setSystemUIOverlayStyle(NyroTheme.systemOverlayStyle);
-  await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
 
   final database = AppDatabase.defaults();
   final mediaStoreClient = MethodChannelMediaStoreClient();
@@ -49,12 +53,8 @@ Future<BootstrapResult> bootstrapNyro() async {
 
   // Configure Android audio focus/session for music once at startup.
   try {
-    final session = await AudioSession.instance.timeout(
-      const Duration(seconds: 3),
-    );
-    await session
-        .configure(const AudioSessionConfiguration.music())
-        .timeout(const Duration(seconds: 3));
+    final session = await AudioSession.instance;
+    await session.configure(const AudioSessionConfiguration.music());
   } catch (e) {
     AppLogger.error('Bootstrap', 'AudioSession configuration failed', e);
   }
@@ -82,7 +82,7 @@ Future<BootstrapResult> bootstrapNyro() async {
         artDownscaleWidth: 512,
         artDownscaleHeight: 512,
       ),
-    ).timeout(const Duration(seconds: 5));
+    );
     AudioService.asyncError.listen((Object error) {
       AppLogger.error('AudioService', 'Async platform error', error);
     });
@@ -106,14 +106,7 @@ Future<BootstrapResult> bootstrapNyro() async {
     libraryRepository: libraryRepository,
   )..startObservingChanges();
 
-  String? savedSortModeName;
-  try {
-    savedSortModeName = await libraryRepository
-        .getLibrarySortModeName()
-        .timeout(const Duration(seconds: 3));
-  } catch (e) {
-    AppLogger.error('Bootstrap', 'Failed to read saved library sort mode', e);
-  }
+  final savedSortModeName = await libraryRepository.getLibrarySortModeName();
   final initialLibrarySortMode =
       LibrarySortMode.tryParse(savedSortModeName) ??
       LibrarySortMode.recentlyAdded;

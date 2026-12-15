@@ -371,10 +371,7 @@ class MusicAudioHandler extends BaseAudioHandler
         AppLogger.error('MusicAudioHandler', 'Stop error', e);
       }
 
-      await persistNow().timeout(
-        const Duration(milliseconds: 500),
-        onTimeout: () {},
-      );
+      await persistNow();
 
       _isRestoredLoaded = false;
       _isStopped = true;

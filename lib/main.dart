@@ -1,26 +1,14 @@
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import 'app/app.dart';
 import 'app/app_bootstrap.dart';
-import 'app/providers.dart';
-import 'features/library/presentation/library_controller.dart';
+import 'app/nyro_launch_intro.dart';
+import 'core/theme/nyro_theme.dart';
 
-Future<void> main() async {
-  final bootstrap = await bootstrapNyro();
+void main() {
+  WidgetsFlutterBinding.ensureInitialized();
+  SystemChrome.setSystemUIOverlayStyle(NyroTheme.systemOverlayStyle);
 
-  runApp(
-    ProviderScope(
-      overrides: [
-        appDatabaseProvider.overrideWithValue(bootstrap.database),
-        mediaStoreClientProvider.overrideWithValue(bootstrap.mediaStoreClient),
-        playbackHandlerProvider.overrideWithValue(bootstrap.playbackHandler),
-        scanCoordinatorProvider.overrideWithValue(bootstrap.scanCoordinator),
-        initialLibrarySortModeProvider.overrideWithValue(
-          bootstrap.initialLibrarySortMode,
-        ),
-      ],
-      child: const NyroApp(),
-    ),
-  );
+  final bootstrapFuture = bootstrapNyro();
+  runApp(NyroStartupHost(bootstrapFuture: bootstrapFuture));
 }

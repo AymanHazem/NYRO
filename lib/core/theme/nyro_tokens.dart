@@ -77,6 +77,7 @@ abstract final class NyroDurations {
   static const Duration normal = Duration(milliseconds: 240);
   static const Duration emphasis = Duration(milliseconds: 340);
   static const Duration entrance = Duration(milliseconds: 420);
+  static const Duration launchIntro = Duration(milliseconds: 950);
 }
 
 abstract final class NyroMotion {
@@ -85,6 +86,12 @@ abstract final class NyroMotion {
 
   /// Exponential-feel deceleration for entrances and sheet transitions.
   static const Curve decelerate = Cubic(0.16, 1.0, 0.3, 1.0);
+
+  /// Strong, fluid ease-out for reveals and organic bar growth.
+  static const Curve smoothOut = Cubic(0.23, 1.0, 0.32, 1.0);
+
+  /// Published easeInOutCubic for silky orbital motion on screen.
+  static const Curve smoothInOut = Cubic(0.65, 0.0, 0.35, 1.0);
 
   /// Clean accelerated exit (faster exit than enter).
   static const Curve exit = Cubic(0.4, 0.0, 1.0, 1.0);

@@ -8,6 +8,8 @@ import 'package:nyro/features/player/domain/playback_queue.dart';
 import 'package:nyro/features/player/presentation/full_player_screen.dart';
 import 'package:nyro/features/player/presentation/mini_player.dart';
 import 'package:nyro/features/settings/presentation/settings_screen.dart';
+import 'package:nyro/shared/widgets/artwork_thumbnail.dart';
+import 'package:nyro/shared/widgets/nyro_motion.dart';
 import 'package:nyro/shared/widgets/nyro_transport_controls.dart';
 
 import '../helpers/test_fixtures.dart';
@@ -264,6 +266,243 @@ void main() {
         expect(find.byType(FullPlayerScreen), findsOneWidget);
 
         await harness.drainTimers(tester);
+      },
+    );
+
+    testWidgets(
+      'full player swipe-down snaps back on short drag and dismisses on deep drag',
+      (tester) async {
+        tester.view.physicalSize = const Size(412, 915);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        harness.mediaStore.permissionStatus = AudioPermissionStatus.granted;
+        final ids = await harness.seedLibrary([
+          sampleTrackInput(801, title: 'Swipe Track', durationMs: 210000),
+        ]);
+        final tracks = (await harness.db.libraryDao.getTracksByIds(ids))
+            .map(Track.fromRow)
+            .toList();
+        harness.playback.emitSnapshot(
+          NyroPlaybackSnapshot(
+            queue: PlaybackQueue.fromSource(
+              sourceTracks: tracks,
+              startTrackId: tracks.first.id,
+              context: const PlaybackContext.library(),
+            ),
+            isPlaying: true,
+            duration: const Duration(milliseconds: 210000),
+          ),
+        );
+
+        await harness.pumpApp(tester);
+
+        await tester.tap(find.byType(MiniPlayer));
+        await tester.pumpAndSettle();
+        expect(find.byType(FullPlayerScreen), findsOneWidget);
+
+        // Short downward drag (< 22% height, slow velocity) snaps back.
+        await tester.drag(find.byType(FullPlayerScreen), const Offset(0, 60));
+        await tester.pumpAndSettle();
+        expect(find.byType(FullPlayerScreen), findsOneWidget);
+
+        // Deep downward drag (> 22% height) dismisses back to Library.
+        await tester.drag(find.byType(FullPlayerScreen), const Offset(0, 320));
+        await tester.pumpAndSettle();
+        expect(find.byType(FullPlayerScreen), findsNothing);
+        expect(find.byType(MiniPlayer), findsOneWidget);
+
+        await harness.drainTimers(tester);
+      },
+    );
+
+    testWidgets(
+      'full player artwork scales to 0.94 when paused and respects disableAnimations',
+      (tester) async {
+        final track = sampleTrack(901, title: 'Scale Track');
+        final playingSnapshot = NyroPlaybackSnapshot(
+          queue: PlaybackQueue.fromSource(
+            sourceTracks: [track],
+            startTrackId: track.id,
+            context: const PlaybackContext.library(),
+          ),
+          isPlaying: true,
+          duration: const Duration(milliseconds: 210000),
+        );
+        harness.playback.emitSnapshot(playingSnapshot);
+
+        await harness.pumpApp(tester, home: const FullPlayerScreen());
+
+        AnimatedScale artworkScale() => tester.widget<AnimatedScale>(
+          find.ancestor(
+            of: find.byType(ArtworkThumbnail),
+            matching: find.byType(AnimatedScale),
+          ),
+        );
+
+        expect(artworkScale().scale, 1.0);
+
+        harness.playback.emitSnapshot(
+          playingSnapshot.copyWith(isPlaying: false),
+        );
+        await tester.pumpAndSettle();
+        expect(artworkScale().scale, 0.94);
+
+        // Reduced motion keeps artwork scale steady at 1.0.
+        await harness.pumpApp(
+          tester,
+          home: const MediaQuery(
+            data: MediaQueryData(size: Size(412, 915), disableAnimations: true),
+            child: FullPlayerScreen(),
+          ),
+        );
+        expect(artworkScale().scale, 1.0);
+
+        await harness.drainTimers(tester);
+      },
+    );
+
+    testWidgets('mini player mounts cleanly from idle to active track', (
+      tester,
+    ) async {
+      await harness.pumpApp(
+        tester,
+        home: const Scaffold(bottomNavigationBar: MiniPlayer()),
+      );
+
+      expect(find.byKey(const ValueKey('mini_player_empty')), findsOneWidget);
+      expect(find.byKey(const ValueKey('mini_player_active')), findsNothing);
+
+      final track = sampleTrack(902, title: 'Rising Track');
+      harness.playback.emitSnapshot(
+        NyroPlaybackSnapshot(
+          queue: PlaybackQueue.fromSource(
+            sourceTracks: [track],
+            startTrackId: track.id,
+            context: const PlaybackContext.library(),
+          ),
+          isPlaying: true,
+          duration: const Duration(milliseconds: 190000),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const ValueKey('mini_player_active')), findsOneWidget);
+      expect(find.text('Rising Track'), findsOneWidget);
+
+      await harness.drainTimers(tester);
+    });
+
+    testWidgets('NyroCollapsibleBanner expands and collapses smoothly', (
+      tester,
+    ) async {
+      Widget? banner = const SizedBox(
+        key: ValueKey('test_banner'),
+        height: 44,
+        child: Text('Banner active'),
+      );
+
+      late StateSetter setBannerState;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: StatefulBuilder(
+              builder: (context, setState) {
+                setBannerState = setState;
+                return Column(children: [NyroCollapsibleBanner(child: banner)]);
+              },
+            ),
+          ),
+        ),
+      );
+
+      expect(find.text('Banner active'), findsOneWidget);
+
+      setBannerState(() => banner = null);
+      await tester.pumpAndSettle();
+
+      expect(find.text('Banner active'), findsNothing);
+      expect(find.byKey(const ValueKey('banner_empty')), findsOneWidget);
+    });
+
+    testWidgets(
+      'bottom dock switches between Library, Playlists, and Settings with smooth depth zoom and keeps inactive branches offstage once settled',
+      (tester) async {
+        try {
+          harness.mediaStore.permissionStatus = AudioPermissionStatus.granted;
+          await harness.seedLibrary([
+            sampleTrackInput(950, title: 'Tab Track', durationMs: 210000),
+          ]);
+
+          await harness.pumpApp(tester);
+          expect(find.text('Tab Track'), findsOneWidget);
+
+          // Forward (Library -> Playlists): incoming zooms up (0.92 -> 1.0)
+          // while outgoing stays visible underneath and scales up (1.0 -> 1.04).
+          await tester.tap(find.text('Playlists'));
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 60));
+          final playlistsScales = tester
+              .widgetList<ScaleTransition>(
+                find.ancestor(
+                  of: find.text('No playlists yet'),
+                  matching: find.byType(ScaleTransition),
+                ),
+              )
+              .map((w) => w.scale.value);
+          final outgoingLibraryScales = tester
+              .widgetList<ScaleTransition>(
+                find.ancestor(
+                  of: find.text('Tab Track'),
+                  matching: find.byType(ScaleTransition),
+                ),
+              )
+              .map((w) => w.scale.value);
+          expect(playlistsScales.any((s) => s < 1.0), isTrue);
+          expect(outgoingLibraryScales.any((s) => s > 1.0), isTrue);
+
+          await tester.pumpAndSettle();
+          expect(find.text('No playlists yet'), findsOneWidget);
+          expect(find.text('Tab Track'), findsNothing);
+
+          // Playlists -> Settings
+          await tester.tap(find.text('Settings'));
+          await tester.pumpAndSettle();
+          expect(find.text('Rescan music'), findsOneWidget);
+
+          // Backward (Settings -> Library): incoming settles down (1.05 -> 1.0)
+          // while outgoing peels down (1.0 -> 0.92) on top.
+          await tester.tap(find.text('Library'));
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 60));
+          final incomingLibraryScales = tester
+              .widgetList<ScaleTransition>(
+                find.ancestor(
+                  of: find.text('Tab Track'),
+                  matching: find.byType(ScaleTransition),
+                ),
+              )
+              .map((w) => w.scale.value);
+          final outgoingSettingsScales = tester
+              .widgetList<ScaleTransition>(
+                find.ancestor(
+                  of: find.text('Rescan music'),
+                  matching: find.byType(ScaleTransition),
+                ),
+              )
+              .map((w) => w.scale.value);
+          expect(incomingLibraryScales.any((s) => s > 1.0), isTrue);
+          expect(outgoingSettingsScales.any((s) => s < 1.0), isTrue);
+
+          await tester.pumpAndSettle();
+          expect(find.text('Tab Track'), findsOneWidget);
+          expect(find.text('Rescan music'), findsNothing);
+        } finally {
+          await harness.drainTimers(tester);
+        }
       },
     );
   });

@@ -421,10 +421,29 @@ class NyroMiniTransportButton extends StatelessWidget {
                     height: 14,
                     child: CircularProgressIndicator(strokeWidth: 2, color: fg),
                   )
-                : _NyroTransportIcon(
-                    glyph: glyph,
-                    size: filled ? 13 : 14,
-                    color: fg,
+                : AnimatedSwitcher(
+                    duration: disableAnimations
+                        ? NyroDurations.instant
+                        : NyroDurations.fast,
+                    switchInCurve: NyroMotion.smoothOut,
+                    switchOutCurve: NyroMotion.exit,
+                    transitionBuilder: (child, anim) {
+                      final faded = FadeTransition(opacity: anim, child: child);
+                      if (disableAnimations) return faded;
+                      return ScaleTransition(
+                        scale: Tween<double>(
+                          begin: 0.85,
+                          end: 1.0,
+                        ).animate(anim),
+                        child: faded,
+                      );
+                    },
+                    child: _NyroTransportIcon(
+                      key: ValueKey(glyph),
+                      glyph: glyph,
+                      size: filled ? 13 : 14,
+                      color: fg,
+                    ),
                   ),
           ),
         );

@@ -9,6 +9,7 @@ import '../../../core/utils/text_direction_utils.dart';
 import '../../../shared/widgets/empty_state_view.dart';
 import '../../../shared/widgets/multi_select_app_bar.dart';
 import '../../../shared/widgets/nyro_feedback.dart';
+import '../../../shared/widgets/nyro_motion.dart';
 import '../../../shared/widgets/nyro_skeleton.dart';
 import '../../../shared/widgets/nyro_track_list.dart';
 import '../../../shared/widgets/track_actions_sheet.dart';
@@ -258,11 +259,15 @@ class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
                             shuffleOverride: true,
                           ),
                   ),
-                  if (isReorderMode)
-                    PlaylistReorderBanner(
-                      playlistName: playlist.name,
-                      onDone: _toggleReorderMode,
-                    ),
+                  NyroCollapsibleBanner(
+                    child: isReorderMode
+                        ? PlaylistReorderBanner(
+                            key: const ValueKey('playlist_reorder_banner'),
+                            playlistName: playlist.name,
+                            onDone: _toggleReorderMode,
+                          )
+                        : null,
+                  ),
                   const Divider(),
                   Expanded(
                     child: NyroTrackList(

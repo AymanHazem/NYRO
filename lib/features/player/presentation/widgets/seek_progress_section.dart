@@ -1,3 +1,5 @@
+import 'dart:ui' show lerpDouble;
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -47,6 +49,7 @@ class _SeekProgressSectionState extends ConsumerState<SeekProgressSection> {
     );
     final displayedPosition = Duration(milliseconds: currentMs.round());
     final isDragging = _dragMs != null;
+    final disableAnimations = MediaQuery.disableAnimationsOf(context);
 
     final labelMedium = Theme.of(context).textTheme.labelMedium
         ?.merge(NyroTheme.tabularStyle);
@@ -57,34 +60,54 @@ class _SeekProgressSectionState extends ConsumerState<SeekProgressSection> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            SliderTheme(
-              data: SliderTheme.of(context).copyWith(
-                trackHeight: isDragging ? 5.0 : 3.5,
-                trackShape: const _FlushSliderTrackShape(),
-                thumbShape: RoundSliderThumbShape(
-                  enabledThumbRadius: isDragging ? 8.0 : 6.0,
-                ),
-                overlayShape: const RoundSliderOverlayShape(overlayRadius: 16),
-                activeTrackColor: isDragging
-                    ? tokens.accentSoft
-                    : tokens.accent,
-                inactiveTrackColor: tokens.hairlineStrong,
-              ),
-              child: Slider(
-                padding: const EdgeInsets.symmetric(vertical: 10),
-                value: currentMs,
-                min: 0,
-                max: safeMax,
-                onChanged: totalMs > 0
-                    ? (val) => setState(() => _dragMs = val)
-                    : null,
-                onChangeEnd: totalMs > 0
-                    ? (val) {
-                        setState(() => _dragMs = null);
-                        widget.onSeek(Duration(milliseconds: val.round()));
-                      }
-                    : null,
-              ),
+            TweenAnimationBuilder<double>(
+              tween: Tween<double>(end: isDragging ? 1.0 : 0.0),
+              duration: disableAnimations
+                  ? NyroDurations.instant
+                  : NyroDurations.fast,
+              curve: NyroMotion.smoothOut,
+              builder: (context, dragT, _) {
+                final trackHeight = disableAnimations
+                    ? 3.5
+                    : lerpDouble(3.5, 5.0, dragT)!;
+                final thumbRadius = disableAnimations
+                    ? 6.0
+                    : lerpDouble(6.0, 8.0, dragT)!;
+                final activeTrackColor = Color.lerp(
+                  tokens.accent,
+                  tokens.accentSoft,
+                  dragT,
+                )!;
+                return SliderTheme(
+                  data: SliderTheme.of(context).copyWith(
+                    trackHeight: trackHeight,
+                    trackShape: const _FlushSliderTrackShape(),
+                    thumbShape: RoundSliderThumbShape(
+                      enabledThumbRadius: thumbRadius,
+                    ),
+                    overlayShape: const RoundSliderOverlayShape(
+                      overlayRadius: 16,
+                    ),
+                    activeTrackColor: activeTrackColor,
+                    inactiveTrackColor: tokens.hairlineStrong,
+                  ),
+                  child: Slider(
+                    padding: const EdgeInsets.symmetric(vertical: 10),
+                    value: currentMs,
+                    min: 0,
+                    max: safeMax,
+                    onChanged: totalMs > 0
+                        ? (val) => setState(() => _dragMs = val)
+                        : null,
+                    onChangeEnd: totalMs > 0
+                        ? (val) {
+                            setState(() => _dragMs = null);
+                            widget.onSeek(Duration(milliseconds: val.round()));
+                          }
+                        : null,
+                  ),
+                );
+              },
             ),
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,

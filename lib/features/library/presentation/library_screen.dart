@@ -9,6 +9,7 @@ import '../../../shared/widgets/empty_state_view.dart';
 import '../../../shared/widgets/multi_select_app_bar.dart';
 import '../../../shared/widgets/nyro_emblem.dart';
 import '../../../shared/widgets/nyro_feedback.dart';
+import '../../../shared/widgets/nyro_motion.dart';
 import '../../../shared/widgets/nyro_skeleton.dart';
 import '../../../shared/widgets/nyro_track_list.dart';
 import '../../../shared/widgets/track_actions_sheet.dart';
@@ -102,23 +103,34 @@ class LibraryScreen extends ConsumerWidget {
 
               return Column(
                 children: [
-                  if (scanProgress.isScanning)
-                    ScanStatusBanner(scannedCount: scanProgress.scannedCount),
-                  if (scanProgress.phase == ScanPhase.error &&
-                      scanProgress.errorMessage != null)
-                    NyroErrorBanner(
-                      message: scanProgress.errorMessage!,
-                      margin: const EdgeInsets.fromLTRB(
-                        NyroSpacing.md,
-                        NyroSpacing.xs,
-                        NyroSpacing.md,
-                        NyroSpacing.xs,
-                      ),
-                      inlineAction: TextButton(
-                        onPressed: controller.triggerRescan,
-                        child: const Text('Retry'),
-                      ),
-                    ),
+                  NyroCollapsibleBanner(
+                    child: scanProgress.isScanning
+                        ? ScanStatusBanner(
+                            key: const ValueKey('scan_status_banner'),
+                            scannedCount: scanProgress.scannedCount,
+                          )
+                        : null,
+                  ),
+                  NyroCollapsibleBanner(
+                    child:
+                        scanProgress.phase == ScanPhase.error &&
+                            scanProgress.errorMessage != null
+                        ? NyroErrorBanner(
+                            key: const ValueKey('scan_error_banner'),
+                            message: scanProgress.errorMessage!,
+                            margin: const EdgeInsets.fromLTRB(
+                              NyroSpacing.md,
+                              NyroSpacing.xs,
+                              NyroSpacing.md,
+                              NyroSpacing.xs,
+                            ),
+                            inlineAction: TextButton(
+                              onPressed: controller.triggerRescan,
+                              child: const Text('Retry'),
+                            ),
+                          )
+                        : null,
+                  ),
                   Expanded(
                     child: tracksAsync.when(
                       loading: () => const TrackListSkeleton(),

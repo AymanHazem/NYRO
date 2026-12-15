@@ -51,6 +51,38 @@ class _NyroPressScaleState extends State<NyroPressScale> {
   }
 }
 
+/// Smoothly expands and collapses conditional banners without snapping list
+/// content below them.
+class NyroCollapsibleBanner extends StatelessWidget {
+  const NyroCollapsibleBanner({super.key, required this.child});
+
+  final Widget? child;
+
+  @override
+  Widget build(BuildContext context) {
+    final disableAnimations = MediaQuery.disableAnimationsOf(context);
+    return ClipRect(
+      child: AnimatedSize(
+        alignment: Alignment.topCenter,
+        duration: disableAnimations ? Duration.zero : NyroDurations.normal,
+        reverseDuration: disableAnimations ? Duration.zero : NyroDurations.fast,
+        curve: NyroMotion.smoothOut,
+        child: AnimatedSwitcher(
+          duration: disableAnimations
+              ? NyroDurations.instant
+              : NyroDurations.normal,
+          reverseDuration: disableAnimations
+              ? NyroDurations.instant
+              : NyroDurations.fast,
+          switchInCurve: NyroMotion.smoothOut,
+          switchOutCurve: NyroMotion.exit,
+          child: child ?? const SizedBox.shrink(key: ValueKey('banner_empty')),
+        ),
+      ),
+    );
+  }
+}
+
 Widget nyroReorderProxyDecorator(
   Widget child,
   int index,

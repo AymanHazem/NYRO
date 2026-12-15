@@ -215,12 +215,12 @@ void main() {
       'QueueSheet shuffle uses NyroModeToggleButton with toggled semantics and single-pointer reorder works in Library and Queue',
       (tester) async {
         harness.mediaStore.permissionStatus = AudioPermissionStatus.granted;
-        final ids = await harness.seedLibrary([
+        await harness.seedLibrary([
           sampleTrackInput(10, title: 'Track A', dateAddedSeconds: 3000),
           sampleTrackInput(20, title: 'Track B', dateAddedSeconds: 2000),
           sampleTrackInput(30, title: 'Track C', dateAddedSeconds: 1000),
         ]);
-        final tracks = (await harness.db.libraryDao.getTracksByIds(ids))
+        final tracks = (await harness.db.libraryDao.getAvailableTracksOrdered())
             .map(Track.fromRow)
             .toList();
         await harness.playback.playFromSource(

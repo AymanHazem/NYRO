@@ -113,3 +113,49 @@ class NyroErrorBanner extends StatelessWidget {
     );
   }
 }
+
+/// Shared accent banner shown while reordering Library or a playlist.
+class NyroReorderBanner extends StatelessWidget {
+  const NyroReorderBanner({
+    super.key,
+    required this.icon,
+    required this.message,
+    required this.onDone,
+  });
+
+  final IconData icon;
+  final String message;
+  final VoidCallback onDone;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.nyro;
+    return Container(
+      width: double.infinity,
+      decoration: BoxDecoration(
+        color: tokens.accentTint,
+        border: Border(bottom: BorderSide(color: tokens.accentBorder)),
+      ),
+      padding: const EdgeInsetsDirectional.fromSTEB(
+        NyroSpacing.md,
+        NyroSpacing.xxs,
+        NyroSpacing.xs,
+        NyroSpacing.xxs,
+      ),
+      child: Row(
+        children: [
+          Icon(icon, size: 18, color: tokens.accentSoft),
+          const SizedBox(width: NyroSpacing.xs),
+          Expanded(
+            child: Text(
+              message,
+              style: Theme.of(context).textTheme.bodySmall
+                  ?.copyWith(color: tokens.inkPrimary),
+            ),
+          ),
+          TextButton(onPressed: onDone, child: const Text('Done')),
+        ],
+      ),
+    );
+  }
+}

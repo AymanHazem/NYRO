@@ -419,15 +419,7 @@ CustomTransitionPage<void> _buildTransitionPage({
   required Duration duration,
   required Duration reverseDuration,
   required Widget child,
-  Offset? slideBegin,
 }) {
-  final slideTween = slideBegin == null
-      ? null
-      : Tween<Offset>(
-          begin: slideBegin,
-          end: Offset.zero,
-        ).chain(_nyroFadeCurveTween);
-
   return CustomTransitionPage<void>(
     key: key,
     transitionDuration: duration,
@@ -437,14 +429,9 @@ CustomTransitionPage<void> _buildTransitionPage({
       if (MediaQuery.disableAnimationsOf(context)) {
         return child;
       }
-      final faded = FadeTransition(
+      return FadeTransition(
         opacity: animation.drive(_nyroFadeCurveTween),
         child: child,
-      );
-      if (slideTween == null) return faded;
-      return SlideTransition(
-        position: animation.drive(slideTween),
-        child: faded,
       );
     },
   );

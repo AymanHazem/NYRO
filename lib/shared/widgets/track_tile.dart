@@ -248,34 +248,9 @@ class TrackTile extends StatelessWidget {
                       if (trailing != null)
                         trailing!
                       else if (showReorderButtons)
-                        Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            IconButton(
-                              tooltip: 'Move up',
-                              style: NyroTheme.compactIconButtonStyle,
-                              onPressed: onMoveUp,
-                              icon: Icon(
-                                Icons.keyboard_arrow_up_rounded,
-                                size: 20,
-                                color: onMoveUp == null
-                                    ? tokens.inkMuted.withValues(alpha: 0.35)
-                                    : tokens.inkSecondary,
-                              ),
-                            ),
-                            IconButton(
-                              tooltip: 'Move down',
-                              style: NyroTheme.compactIconButtonStyle,
-                              onPressed: onMoveDown,
-                              icon: Icon(
-                                Icons.keyboard_arrow_down_rounded,
-                                size: 20,
-                                color: onMoveDown == null
-                                    ? tokens.inkMuted.withValues(alpha: 0.35)
-                                    : tokens.inkSecondary,
-                              ),
-                            ),
-                          ],
+                        TrackReorderButtons(
+                          onMoveUp: onMoveUp,
+                          onMoveDown: onMoveDown,
                         )
                       else if (!isMultiSelect &&
                           !isReorderMode &&
@@ -308,6 +283,49 @@ class TrackTile extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+/// Accessible single-pointer up/down reorder buttons shared by TrackTile and QueueSheet.
+class TrackReorderButtons extends StatelessWidget {
+  const TrackReorderButtons({
+    super.key,
+    required this.onMoveUp,
+    required this.onMoveDown,
+  });
+
+  final VoidCallback? onMoveUp;
+  final VoidCallback? onMoveDown;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.nyro;
+    final disabledColor = tokens.inkMuted.withValues(alpha: 0.35);
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        IconButton(
+          tooltip: 'Move up',
+          style: NyroTheme.compactIconButtonStyle,
+          onPressed: onMoveUp,
+          icon: Icon(
+            Icons.keyboard_arrow_up_rounded,
+            size: 20,
+            color: onMoveUp == null ? disabledColor : tokens.inkSecondary,
+          ),
+        ),
+        IconButton(
+          tooltip: 'Move down',
+          style: NyroTheme.compactIconButtonStyle,
+          onPressed: onMoveDown,
+          icon: Icon(
+            Icons.keyboard_arrow_down_rounded,
+            size: 20,
+            color: onMoveDown == null ? disabledColor : tokens.inkSecondary,
+          ),
+        ),
+      ],
     );
   }
 }

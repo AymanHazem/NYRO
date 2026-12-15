@@ -140,11 +140,7 @@ class FakeMediaStoreClient implements MediaStoreClient {
   }
 
   @override
-  Future<RingtoneResult> setAsRingtone({
-    required String contentUri,
-    String? title,
-    String? mimeType,
-  }) async {
+  Future<RingtoneResult> setAsRingtone({required String contentUri}) async {
     ringtoneUris.add(contentUri);
     return nextRingtoneResult;
   }

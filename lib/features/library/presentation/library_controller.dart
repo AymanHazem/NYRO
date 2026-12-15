@@ -206,7 +206,7 @@ class LibraryController extends Notifier<LibraryUiState> {
         .read(playbackHandlerProvider)
         .reconcileActiveSource(
           sourceType: PlaybackContextType.library,
-          updatedTracks: updated,
+          updatedTracks: sortLibraryTracks(updated, state.sortMode),
         );
   }
 
@@ -240,11 +240,7 @@ class LibraryController extends Notifier<LibraryUiState> {
   Future<RingtoneResult> setTrackAsRingtone(Track track) {
     return ref
         .read(mediaStoreClientProvider)
-        .setAsRingtone(
-          contentUri: track.contentUri,
-          title: track.displayTitle,
-          mimeType: track.mimeType,
-        );
+        .setAsRingtone(contentUri: track.contentUri);
   }
 
   Future<void> playFromLibrary(
@@ -260,10 +256,6 @@ class LibraryController extends Notifier<LibraryUiState> {
           context: const PlaybackContext.library(),
           shuffleOverride: shuffleOverride,
         );
-  }
-
-  List<Track> applySort(List<Track> manualOrderedTracks) {
-    return sortLibraryTracks(manualOrderedTracks, state.sortMode);
   }
 }
 

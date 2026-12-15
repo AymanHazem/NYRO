@@ -275,9 +275,11 @@ class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
                   ),
                   NyroCollapsibleBanner(
                     child: isReorderMode
-                        ? PlaylistReorderBanner(
+                        ? NyroReorderBanner(
                             key: const ValueKey('playlist_reorder_banner'),
-                            playlistName: playlist.name,
+                            icon: Icons.drag_indicator_rounded,
+                            message:
+                                'Reordering “${playlist.name}” only. Library and other playlists stay unchanged.',
                             onDone: _toggleReorderMode,
                           )
                         : null,

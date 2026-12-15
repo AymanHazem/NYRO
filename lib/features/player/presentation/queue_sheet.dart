@@ -215,36 +215,11 @@ class _QueueSheetBody extends ConsumerWidget {
                           trailing: Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              if (upNextCount > 1) ...[
-                                IconButton(
-                                  tooltip: 'Move up',
-                                  style: NyroTheme.compactIconButtonStyle,
-                                  onPressed: onMoveUp,
-                                  icon: Icon(
-                                    Icons.keyboard_arrow_up_rounded,
-                                    size: 20,
-                                    color: onMoveUp == null
-                                        ? tokens.inkMuted.withValues(
-                                            alpha: 0.35,
-                                          )
-                                        : tokens.inkSecondary,
-                                  ),
+                              if (upNextCount > 1)
+                                TrackReorderButtons(
+                                  onMoveUp: onMoveUp,
+                                  onMoveDown: onMoveDown,
                                 ),
-                                IconButton(
-                                  tooltip: 'Move down',
-                                  style: NyroTheme.compactIconButtonStyle,
-                                  onPressed: onMoveDown,
-                                  icon: Icon(
-                                    Icons.keyboard_arrow_down_rounded,
-                                    size: 20,
-                                    color: onMoveDown == null
-                                        ? tokens.inkMuted.withValues(
-                                            alpha: 0.35,
-                                          )
-                                        : tokens.inkSecondary,
-                                  ),
-                                ),
-                              ],
                               IconButton(
                                 tooltip: 'Remove from queue',
                                 style: NyroTheme.compactIconButtonStyle,

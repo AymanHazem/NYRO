@@ -324,9 +324,6 @@ class PlaybackQueue {
     );
   }
 
-  /// Appends [track] to the end of the active queue.
-  PlaybackQueue appendTrack(Track track) => appendTracks([track]);
-
   /// Appends all available tracks in [incoming] to the end of the active queue.
   PlaybackQueue appendTracks(List<Track> incoming) {
     final playable = [

@@ -11,6 +11,7 @@ import android.util.Size
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
+import java.security.MessageDigest
 
 class MediaArtworkLoader(private val context: Context) {
     companion object {
@@ -37,7 +38,7 @@ class MediaArtworkLoader(private val context: Context) {
 
     fun resolveMediaArtworkFile(
         contentUriString: String,
-        albumId: Long?,
+        @Suppress("UNUSED_PARAMETER") albumId: Long?,
         sizePx: Int = 512,
     ): String? {
         return try {
@@ -45,11 +46,8 @@ class MediaArtworkLoader(private val context: Context) {
             val cacheDir = File(context.cacheDir, ART_CACHE_DIR).apply {
                 if (!exists()) mkdirs()
             }
-            val key = if (albumId != null && albumId > 0L) {
-                "album_sq_$albumId"
-            } else {
-                "uri_sq_${contentUriString.hashCode().toUInt()}"
-            }
+            // Key by contentUri so untagged tracks sharing a folder-level albumId never collide.
+            val key = "uri_sq_${targetSize}_${uriHashPrefix(contentUriString)}"
             val trackArtFile = File(cacheDir, "$key.jpg")
             if (trackArtFile.exists() && trackArtFile.length() > 0L) {
                 return trackArtFile.absolutePath
@@ -189,6 +187,15 @@ class MediaArtworkLoader(private val context: Context) {
         files.sortBy { it.lastModified() }
         for (i in 0 until (files.size - PRUNE_TO_FILES)) {
             files[i].delete()
+        }
+    }
+
+    private fun uriHashPrefix(uri: String): String {
+        val digest = MessageDigest.getInstance("SHA-256").digest(uri.toByteArray())
+        return buildString(16) {
+            for (i in 0 until 8) {
+                append("%02x".format(digest[i]))
+            }
         }
     }
 

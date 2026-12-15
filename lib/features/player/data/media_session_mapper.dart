@@ -64,18 +64,20 @@ abstract final class MediaSessionMapper {
 
   /// Publishes up to 200 items around the current index to keep Android IPC
   /// lightweight on large local libraries.
-  static List<MediaItem> buildQueueWindow(
+  static ({int startIndex, List<MediaItem> items}) buildQueueWindow(
     PlaybackQueue queue, {
     required Uri? Function(int trackId) cachedArtUriFor,
   }) {
     final tracks = queue.tracks;
-    if (tracks.isEmpty) return const [];
+    if (tracks.isEmpty) return (startIndex: 0, items: const []);
 
+    final int start;
     final List<Track> slice;
     if (tracks.length <= _maxPublishedQueueItems) {
+      start = 0;
       slice = tracks;
     } else {
-      final start = (queue.currentIndex - _windowLookbehind).clamp(
+      start = (queue.currentIndex - _windowLookbehind).clamp(
         0,
         tracks.length - _maxPublishedQueueItems,
       );
@@ -83,10 +85,13 @@ abstract final class MediaSessionMapper {
       slice = tracks.sublist(start, end);
     }
 
-    return [
-      for (final track in slice)
-        toMediaItem(track, cachedArtUri: cachedArtUriFor(track.id)),
-    ];
+    return (
+      startIndex: start,
+      items: [
+        for (final track in slice)
+          toMediaItem(track, cachedArtUri: cachedArtUriFor(track.id)),
+      ],
+    );
   }
 
   static PlaybackState idleState(PlaybackState current, Duration position) {
@@ -109,6 +114,7 @@ abstract final class MediaSessionMapper {
     required Duration position,
     required Duration bufferedPosition,
     required bool isFavorite,
+    required int? queueIndex,
   }) {
     final processingState = switch (engineProcessingState) {
       AudioEngineProcessingState.idle =>
@@ -171,9 +177,7 @@ abstract final class MediaSessionMapper {
       updatePosition: position,
       bufferedPosition: bufferedPosition,
       speed: snapshot.speed,
-      queueIndex: snapshot.queue.currentIndex >= 0
-          ? snapshot.queue.currentIndex
-          : null,
+      queueIndex: queueIndex,
       repeatMode: repeatMode,
       shuffleMode: snapshot.isShuffled
           ? AudioServiceShuffleMode.all

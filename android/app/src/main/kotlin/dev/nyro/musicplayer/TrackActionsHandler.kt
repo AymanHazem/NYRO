@@ -201,6 +201,7 @@ class TrackActionsHandler(
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 postMain {
+                    if (pendingAction !== action) return@postMain
                     val launcher = intentSenderLauncher
                     if (activeActivity() == null || launcher == null) {
                         finishActionImmediate(action) {
@@ -241,6 +242,7 @@ class TrackActionsHandler(
                 } catch (e: SecurityException) {
                     val recoverable = e as? RecoverableSecurityException
                     postMain {
+                        if (pendingAction !== action) return@postMain
                         val launcher = intentSenderLauncher
                         if (recoverable == null || activeActivity() == null || launcher == null) {
                             finishActionImmediate(action) {
@@ -413,6 +415,7 @@ class TrackActionsHandler(
         securityError: SecurityException,
     ) {
         postMain {
+            if (pendingAction !== action) return@postMain
             val launcher = intentSenderLauncher
             if (activeActivity() == null || launcher == null) {
                 finishActionImmediate(action) { action.result.success("failed") }
@@ -498,6 +501,7 @@ class TrackActionsHandler(
         onNoActivity: () -> Unit,
     ) {
         postMain {
+            if (pendingAction !== action) return@postMain
             val launcher = writeStorageLauncher
             if (activeActivity() == null || launcher == null) {
                 finishActionImmediate(action, onNoActivity)
@@ -545,9 +549,8 @@ class TrackActionsHandler(
     }
 
     private fun finishActionImmediate(action: PendingAction, reply: () -> Unit) {
-        if (pendingAction === action) {
-            pendingAction = null
-        }
+        if (pendingAction !== action) return
+        pendingAction = null
         reply()
     }
 

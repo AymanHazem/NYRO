@@ -249,6 +249,16 @@ void main() {
       () async {
         final created = await playlistRepo.createPlaylist('  Night Drive  ');
         expect(created.name, 'Night Drive');
+        expect(
+          created.id,
+          matches(
+            RegExp(
+              r'^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$',
+            ),
+          ),
+        );
+        final createdSecond = await playlistRepo.createPlaylist('Second');
+        expect(createdSecond.id, isNot(created.id));
 
         await expectLater(
           () => playlistRepo.createPlaylist('   '),
@@ -586,45 +596,45 @@ void main() {
       );
     });
 
-    test('favorites toggle and drag-add auto-create Favorites playlist with independent order', () async {
-      final ids = await libraryRepo.upsertScannedBatch([
-        _input(1, title: 'Alpha'),
-        _input(2, title: 'Beta'),
-      ]);
+    test(
+      'favorites toggle auto-creates Favorites playlist with independent order',
+      () async {
+        final ids = await libraryRepo.upsertScannedBatch([
+          _input(1, title: 'Alpha'),
+          _input(2, title: 'Beta'),
+        ]);
 
-      final addedFirst = await playlistRepo.addFavoriteTrack(ids[0]);
-      expect(addedFirst, isTrue);
-      // Dragging again does not remove or duplicate.
-      final addedDup = await playlistRepo.addFavoriteTrack(ids[0]);
-      expect(addedDup, isFalse);
+        final addedFirst = await playlistRepo.toggleFavoriteTrack(ids[0]);
+        expect(addedFirst, isTrue);
 
-      final addedSecond = await playlistRepo.toggleFavoriteTrack(ids[1]);
-      expect(addedSecond, isTrue);
+        final addedSecond = await playlistRepo.toggleFavoriteTrack(ids[1]);
+        expect(addedSecond, isTrue);
 
-      final favPlaylist = await playlistRepo.getPlaylist('favorites');
-      expect(favPlaylist?.name, 'Favorites');
-      final favTracks = await playlistRepo.getPlaylistTracks('favorites');
-      expect(favTracks.map((e) => e.track.id).toList(), [ids[0], ids[1]]);
+        final favPlaylist = await playlistRepo.getPlaylist('favorites');
+        expect(favPlaylist?.name, 'Favorites');
+        final favTracks = await playlistRepo.getPlaylistTracks('favorites');
+        expect(favTracks.map((e) => e.track.id).toList(), [ids[0], ids[1]]);
 
-      // Reorder Favorites: does not change Library order.
-      await playlistRepo.reorderPlaylist('favorites', 1, 0);
-      expect(
-        (await playlistRepo.getPlaylistTracks('favorites'))
-            .map((e) => e.track.id)
-            .toList(),
-        [ids[1], ids[0]],
-      );
-      expect((await libraryRepo.getOrderedTracks()).map((t) => t.id).toList(), [
-        ids[0],
-        ids[1],
-      ]);
+        // Reorder Favorites: does not change Library order.
+        await playlistRepo.reorderPlaylist('favorites', 1, 0);
+        expect(
+          (await playlistRepo.getPlaylistTracks('favorites'))
+              .map((e) => e.track.id)
+              .toList(),
+          [ids[1], ids[0]],
+        );
+        expect(
+          (await libraryRepo.getOrderedTracks()).map((t) => t.id).toList(),
+          [ids[0], ids[1]],
+        );
 
-      // Toggle off removes from Favorites.
-      final stillFavorite = await playlistRepo.toggleFavoriteTrack(ids[0]);
-      expect(stillFavorite, isFalse);
-      final favIds = await playlistRepo.watchFavoriteTrackIds().first;
-      expect(favIds, {ids[1]});
-    });
+        // Toggle off removes from Favorites.
+        final stillFavorite = await playlistRepo.toggleFavoriteTrack(ids[0]);
+        expect(stillFavorite, isFalse);
+        final favIds = await playlistRepo.watchFavoriteTrackIds().first;
+        expect(favIds, {ids[1]});
+      },
+    );
 
     test(
       'rename song persists across MediaStore rescans and rejects blank names',

@@ -177,11 +177,7 @@ abstract class MediaStoreClient {
     String? title,
     String? mimeType,
   });
-  Future<RingtoneResult> setAsRingtone({
-    required String contentUri,
-    String? title,
-    String? mimeType,
-  });
+  Future<RingtoneResult> setAsRingtone({required String contentUri});
   Future<DeviceDeleteResult> deleteTrackFromDevice({
     required String contentUri,
   });
@@ -209,10 +205,9 @@ class MethodChannelMediaStoreClient implements MediaStoreClient {
   final Map<String, Future<Uint8List?>> _inFlightArt = {};
   Stream<void>? _mediaStoreChangesStream;
 
-  static String _artCacheKey(String contentUri, int? albumId, int size) {
-    final effectiveAlbumId = (albumId != null && albumId > 0) ? albumId : null;
-    return '${effectiveAlbumId ?? contentUri}::$size';
-  }
+  // Key by contentUri so untagged tracks sharing a folder-level albumId never collide.
+  static String _artCacheKey(String contentUri, int size) =>
+      '$contentUri::$size';
 
   Future<T?> _invokeMediaStore<T>(
     String method, {
@@ -387,7 +382,7 @@ class MethodChannelMediaStoreClient implements MediaStoreClient {
     int? albumId,
     int size = 256,
   }) {
-    return _artCache[_artCacheKey(contentUri, albumId, size)];
+    return _artCache[_artCacheKey(contentUri, size)];
   }
 
   @override
@@ -396,7 +391,7 @@ class MethodChannelMediaStoreClient implements MediaStoreClient {
     int? albumId,
     int size = 256,
   }) {
-    final cacheKey = _artCacheKey(contentUri, albumId, size);
+    final cacheKey = _artCacheKey(contentUri, size);
     if (_artCache.containsKey(cacheKey)) {
       final hit = _artCache.remove(cacheKey);
       _artCache[cacheKey] = hit;
@@ -475,19 +470,11 @@ class MethodChannelMediaStoreClient implements MediaStoreClient {
   }
 
   @override
-  Future<RingtoneResult> setAsRingtone({
-    required String contentUri,
-    String? title,
-    String? mimeType,
-  }) async {
+  Future<RingtoneResult> setAsRingtone({required String contentUri}) async {
     try {
       final raw = await _methodChannel.invokeMethod<String>(
         'setAsRingtone',
-        <String, Object?>{
-          'contentUri': contentUri,
-          'title': title,
-          'mimeType': mimeType,
-        },
+        <String, Object?>{'contentUri': contentUri},
       );
       return RingtoneResult.parse(raw);
     } catch (e) {

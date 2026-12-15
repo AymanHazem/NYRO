@@ -138,8 +138,10 @@ class LibraryScreen extends ConsumerWidget {
                   ),
                   NyroCollapsibleBanner(
                     child: uiState.isReorderMode
-                        ? _LibraryReorderBanner(
+                        ? NyroReorderBanner(
                             key: const ValueKey('library_reorder_banner'),
+                            icon: Icons.reorder_rounded,
+                            message: 'Use the arrows or hold and drag to reorder Library. Playlists stay unchanged.',
                             onDone: controller.exitReorderMode,
                           )
                         : null,
@@ -377,44 +379,6 @@ class LibraryScreen extends ConsumerWidget {
           icon: const Icon(Icons.queue_music_rounded),
         ),
       ],
-    );
-  }
-}
-
-class _LibraryReorderBanner extends StatelessWidget {
-  const _LibraryReorderBanner({super.key, required this.onDone});
-
-  final VoidCallback onDone;
-
-  @override
-  Widget build(BuildContext context) {
-    final tokens = context.nyro;
-    return Container(
-      width: double.infinity,
-      decoration: BoxDecoration(
-        color: tokens.accentTint,
-        border: Border(bottom: BorderSide(color: tokens.accentBorder)),
-      ),
-      padding: const EdgeInsetsDirectional.fromSTEB(
-        NyroSpacing.md,
-        NyroSpacing.xxs,
-        NyroSpacing.xs,
-        NyroSpacing.xxs,
-      ),
-      child: Row(
-        children: [
-          Icon(Icons.reorder_rounded, size: 18, color: tokens.accentSoft),
-          const SizedBox(width: NyroSpacing.xs),
-          Expanded(
-            child: Text(
-              'Use the arrows or hold and drag to reorder Library. Playlists stay unchanged.',
-              style: Theme.of(context).textTheme.bodySmall
-                  ?.copyWith(color: tokens.inkPrimary),
-            ),
-          ),
-          TextButton(onPressed: onDone, child: const Text('Done')),
-        ],
-      ),
     );
   }
 }

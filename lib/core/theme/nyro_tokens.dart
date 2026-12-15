@@ -1,5 +1,3 @@
-import 'dart:ui' show lerpDouble;
-
 import 'package:material_ui/material_ui.dart';
 
 /// Semantic visual tokens for NYRO (dark-only, near-black + restrained violet).
@@ -225,128 +223,12 @@ class NyroDesignTokens extends ThemeExtension<NyroDesignTokens> {
     ],
   );
 
+  // NYRO is dark-only; there are no alternative token instances to copy or lerp.
   @override
-  NyroDesignTokens copyWith({
-    Color? canvas,
-    Color? deck,
-    Color? deckElevated,
-    Color? deckPressed,
-    Color? deckGlass,
-    Color? surfaceHighlight,
-    Color? hairlineFaint,
-    Color? hairline,
-    Color? hairlineStrong,
-    Color? controlBorder,
-    Color? inkPrimary,
-    Color? inkSecondary,
-    Color? inkMuted,
-    Color? accent,
-    Color? accentFill,
-    Color? accentStrong,
-    Color? accentSoft,
-    Color? accentTint,
-    Color? accentRowTint,
-    Color? accentBorder,
-    Color? onAccent,
-    Color? success,
-    Color? successTint,
-    Color? error,
-    Color? errorTint,
-    Color? onError,
-    double? radiusSm,
-    double? radiusMd,
-    double? radiusLg,
-    double? radiusXl,
-    List<BoxShadow>? dockShadow,
-    List<BoxShadow>? artworkShadow,
-  }) {
-    return NyroDesignTokens(
-      canvas: canvas ?? this.canvas,
-      deck: deck ?? this.deck,
-      deckElevated: deckElevated ?? this.deckElevated,
-      deckPressed: deckPressed ?? this.deckPressed,
-      deckGlass: deckGlass ?? this.deckGlass,
-      surfaceHighlight: surfaceHighlight ?? this.surfaceHighlight,
-      hairlineFaint: hairlineFaint ?? this.hairlineFaint,
-      hairline: hairline ?? this.hairline,
-      hairlineStrong: hairlineStrong ?? this.hairlineStrong,
-      controlBorder: controlBorder ?? this.controlBorder,
-      inkPrimary: inkPrimary ?? this.inkPrimary,
-      inkSecondary: inkSecondary ?? this.inkSecondary,
-      inkMuted: inkMuted ?? this.inkMuted,
-      accent: accent ?? this.accent,
-      accentFill: accentFill ?? this.accentFill,
-      accentStrong: accentStrong ?? this.accentStrong,
-      accentSoft: accentSoft ?? this.accentSoft,
-      accentTint: accentTint ?? this.accentTint,
-      accentRowTint: accentRowTint ?? this.accentRowTint,
-      accentBorder: accentBorder ?? this.accentBorder,
-      onAccent: onAccent ?? this.onAccent,
-      success: success ?? this.success,
-      successTint: successTint ?? this.successTint,
-      error: error ?? this.error,
-      errorTint: errorTint ?? this.errorTint,
-      onError: onError ?? this.onError,
-      radiusSm: radiusSm ?? this.radiusSm,
-      radiusMd: radiusMd ?? this.radiusMd,
-      radiusLg: radiusLg ?? this.radiusLg,
-      radiusXl: radiusXl ?? this.radiusXl,
-      dockShadow: dockShadow ?? this.dockShadow,
-      artworkShadow: artworkShadow ?? this.artworkShadow,
-    );
-  }
+  NyroDesignTokens copyWith() => this;
 
   @override
-  NyroDesignTokens lerp(covariant NyroDesignTokens? other, double t) {
-    if (other == null || identical(this, other)) return this;
-    return NyroDesignTokens(
-      canvas: Color.lerp(canvas, other.canvas, t) ?? canvas,
-      deck: Color.lerp(deck, other.deck, t) ?? deck,
-      deckElevated:
-          Color.lerp(deckElevated, other.deckElevated, t) ?? deckElevated,
-      deckPressed: Color.lerp(deckPressed, other.deckPressed, t) ?? deckPressed,
-      deckGlass: Color.lerp(deckGlass, other.deckGlass, t) ?? deckGlass,
-      surfaceHighlight:
-          Color.lerp(surfaceHighlight, other.surfaceHighlight, t) ??
-          surfaceHighlight,
-      hairlineFaint:
-          Color.lerp(hairlineFaint, other.hairlineFaint, t) ?? hairlineFaint,
-      hairline: Color.lerp(hairline, other.hairline, t) ?? hairline,
-      hairlineStrong:
-          Color.lerp(hairlineStrong, other.hairlineStrong, t) ?? hairlineStrong,
-      controlBorder:
-          Color.lerp(controlBorder, other.controlBorder, t) ?? controlBorder,
-      inkPrimary: Color.lerp(inkPrimary, other.inkPrimary, t) ?? inkPrimary,
-      inkSecondary:
-          Color.lerp(inkSecondary, other.inkSecondary, t) ?? inkSecondary,
-      inkMuted: Color.lerp(inkMuted, other.inkMuted, t) ?? inkMuted,
-      accent: Color.lerp(accent, other.accent, t) ?? accent,
-      accentFill: Color.lerp(accentFill, other.accentFill, t) ?? accentFill,
-      accentStrong:
-          Color.lerp(accentStrong, other.accentStrong, t) ?? accentStrong,
-      accentSoft: Color.lerp(accentSoft, other.accentSoft, t) ?? accentSoft,
-      accentTint: Color.lerp(accentTint, other.accentTint, t) ?? accentTint,
-      accentRowTint:
-          Color.lerp(accentRowTint, other.accentRowTint, t) ?? accentRowTint,
-      accentBorder:
-          Color.lerp(accentBorder, other.accentBorder, t) ?? accentBorder,
-      onAccent: Color.lerp(onAccent, other.onAccent, t) ?? onAccent,
-      success: Color.lerp(success, other.success, t) ?? success,
-      successTint: Color.lerp(successTint, other.successTint, t) ?? successTint,
-      error: Color.lerp(error, other.error, t) ?? error,
-      errorTint: Color.lerp(errorTint, other.errorTint, t) ?? errorTint,
-      onError: Color.lerp(onError, other.onError, t) ?? onError,
-      radiusSm: lerpDouble(radiusSm, other.radiusSm, t) ?? radiusSm,
-      radiusMd: lerpDouble(radiusMd, other.radiusMd, t) ?? radiusMd,
-      radiusLg: lerpDouble(radiusLg, other.radiusLg, t) ?? radiusLg,
-      radiusXl: lerpDouble(radiusXl, other.radiusXl, t) ?? radiusXl,
-      dockShadow:
-          BoxShadow.lerpList(dockShadow, other.dockShadow, t) ?? dockShadow,
-      artworkShadow:
-          BoxShadow.lerpList(artworkShadow, other.artworkShadow, t) ??
-          artworkShadow,
-    );
-  }
+  NyroDesignTokens lerp(covariant NyroDesignTokens? other, double t) => this;
 }
 
 extension NyroThemeContext on BuildContext {

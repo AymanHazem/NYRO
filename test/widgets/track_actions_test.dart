@@ -178,5 +178,47 @@ void main() {
         await harness.drainTimers(tester);
       },
     );
+
+    testWidgets(
+      'removing a track from Library preserves active Library queue sort order',
+      (tester) async {
+        harness.mediaStore.permissionStatus = AudioPermissionStatus.granted;
+        await harness.seedLibrary([
+          sampleTrackInput(701, title: 'Alpha Oldest', dateAddedSeconds: 1000),
+          sampleTrackInput(702, title: 'Beta Middle', dateAddedSeconds: 2000),
+          sampleTrackInput(703, title: 'Gamma Newest', dateAddedSeconds: 3000),
+        ]);
+
+        await harness.pumpApp(tester);
+
+        // Default sort is recentlyAdded: [Gamma Newest, Beta Middle, Alpha Oldest].
+        await tester.tap(find.text('Gamma Newest'));
+        await tester.pumpAndSettle();
+        expect(
+          harness.playback.currentSnapshot.queue.tracks
+              .map((t) => t.title)
+              .toList(),
+          ['Gamma Newest', 'Beta Middle', 'Alpha Oldest'],
+        );
+
+        // Hide Beta Middle (index 1) from Library -> remaining queue stays in recentlyAdded order.
+        await tester.tap(find.byTooltip('Track options').at(1));
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(find.text('Delete track'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Delete track'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Remove from library'));
+        await tester.pumpAndSettle();
+
+        expect(
+          harness.playback.currentSnapshot.queue.tracks
+              .map((t) => t.title)
+              .toList(),
+          ['Gamma Newest', 'Alpha Oldest'],
+        );
+        await harness.drainTimers(tester);
+      },
+    );
   });
 }

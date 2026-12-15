@@ -269,7 +269,7 @@ void main() {
       'queue has no standalone navigation tab and opens inline sheet from full player without redirecting',
       (tester) async {
         harness.mediaStore.permissionStatus = AudioPermissionStatus.granted;
-        final ids = await harness.seedLibrary([
+        await harness.seedLibrary([
           sampleTrackInput(
             701,
             title: 'Current Song',
@@ -292,7 +292,7 @@ void main() {
             dateAddedSeconds: 1000,
           ),
         ]);
-        final tracks = (await harness.db.libraryDao.getTracksByIds(ids))
+        final tracks = (await harness.db.libraryDao.getAvailableTracksOrdered())
             .map(Track.fromRow)
             .toList();
         await harness.playback.playFromSource(
@@ -351,10 +351,10 @@ void main() {
         });
 
         harness.mediaStore.permissionStatus = AudioPermissionStatus.granted;
-        final ids = await harness.seedLibrary([
+        await harness.seedLibrary([
           sampleTrackInput(801, title: 'Swipe Track', durationMs: 210000),
         ]);
-        final tracks = (await harness.db.libraryDao.getTracksByIds(ids))
+        final tracks = (await harness.db.libraryDao.getAvailableTracksOrdered())
             .map(Track.fromRow)
             .toList();
         await harness.playback.playFromSource(

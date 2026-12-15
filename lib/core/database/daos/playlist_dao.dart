@@ -292,18 +292,6 @@ class PlaylistDao extends DatabaseAccessor<AppDatabase>
     });
   }
 
-  /// Adds [trackId] to Favorites without removing it if already present.
-  Future<bool> addFavoriteTrack(int trackId, {int? nowMs}) async {
-    final timestamp = nowMs ?? DateTime.now().millisecondsSinceEpoch;
-    return transaction(() async {
-      await _ensureFavoritesPlaylist(timestamp);
-      final added = await _addTracksInTx(AppConstants.favoritesPlaylistId, [
-        trackId,
-      ], timestamp);
-      return added > 0;
-    });
-  }
-
   /// Compacts contiguous 0..N-1 positions for [playlistId] and updates its
   /// `updatedAtMs` timestamp. Safe to call inside an outer Drift transaction.
   Future<void> renormalizeAndTouch(String playlistId, int timestamp) async {

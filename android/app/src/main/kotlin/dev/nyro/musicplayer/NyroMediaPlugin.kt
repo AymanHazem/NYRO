@@ -39,6 +39,7 @@ class NyroMediaPlugin :
     private lateinit var appContext: Context
     private val mainHandler = Handler(Looper.getMainLooper())
     private var workerExecutor: ExecutorService? = null
+    private var artworkExecutor: ExecutorService? = null
 
     private var methodChannel: MethodChannel? = null
     private var eventChannel: EventChannel? = null
@@ -66,6 +67,7 @@ class NyroMediaPlugin :
 
         val executor = Executors.newSingleThreadExecutor()
         workerExecutor = executor
+        artworkExecutor = Executors.newSingleThreadExecutor()
 
         val permissions = AudioPermissionHandler(appContext)
         permissionHandler = permissions
@@ -104,6 +106,8 @@ class NyroMediaPlugin :
         mediaArtworkLoader = null
         workerExecutor?.shutdown()
         workerExecutor = null
+        artworkExecutor?.shutdown()
+        artworkExecutor = null
     }
 
     override fun onAttachedToActivity(binding: ActivityPluginBinding) {
@@ -250,7 +254,7 @@ class NyroMediaPlugin :
                 val albumId = call.argument<Number>("albumId")?.toLong()
                 val size = call.argument<Number>("size")?.toInt() ?: 256
 
-                runNullableAsync(result) {
+                runNullableAsync(result, executor = artworkExecutor) {
                     artwork.loadAlbumArtBytes(
                         contentUriString = contentUri,
                         albumId = albumId,
@@ -268,7 +272,7 @@ class NyroMediaPlugin :
                 val albumId = call.argument<Number>("albumId")?.toLong()
                 val size = call.argument<Number>("size")?.toInt() ?: 512
 
-                runNullableAsync(result) {
+                runNullableAsync(result, executor = artworkExecutor) {
                     artwork.resolveMediaArtworkFile(
                         contentUriString = contentUri,
                         albumId = albumId,
@@ -412,12 +416,13 @@ class NyroMediaPlugin :
 
     private inline fun runNullableAsync(
         result: MethodChannel.Result,
+        executor: ExecutorService? = workerExecutor,
         crossinline block: () -> Any?,
     ) {
-        val executor = workerExecutor ?: return
-        if (disposed || executor.isShutdown) return
+        val target = executor ?: return
+        if (disposed || target.isShutdown) return
         try {
-            executor.execute {
+            target.execute {
                 if (disposed) return@execute
                 val value = try {
                     block()

@@ -1,7 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:nyro/app/providers.dart';
 import 'package:nyro/core/platform/media_store_channel.dart';
 import 'package:nyro/core/utils/text_direction_utils.dart';
 import 'package:nyro/features/library/presentation/library_controller.dart';
@@ -203,9 +202,8 @@ void main() {
         final container = ProviderScope.containerOf(
           tester.element(find.text('Newest Song')),
         );
-        final currentTracks = container.read(libraryTracksProvider).value!;
         final controller = container.read(libraryControllerProvider.notifier);
-        final visible = controller.applySort(currentTracks);
+        final visible = container.read(visibleLibraryTracksProvider);
         await controller.reorderVisibleLibrary(visible, 2, 0);
         await tester.pumpAndSettle();
 

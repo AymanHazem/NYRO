@@ -10,6 +10,8 @@ import '../features/library/presentation/permission_controller.dart';
 import 'app_router.dart';
 import 'providers.dart';
 
+const Set<String> nyroRtlLanguageCodes = {'ar', 'he', 'fa', 'ur'};
+
 const List<Locale> nyroSupportedLocales = [
   Locale('en'),
   Locale('ar'),

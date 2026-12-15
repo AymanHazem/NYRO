@@ -1,8 +1,11 @@
 import 'package:audio_service/audio_service.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nyro/core/database/app_database.dart';
 import 'package:nyro/core/database/daos/library_dao.dart';
+import 'package:nyro/core/platform/media_store_channel.dart';
 import 'package:nyro/features/library/data/library_repository.dart';
+import 'package:nyro/features/library/domain/library_sort_mode.dart';
 import 'package:nyro/features/library/domain/track.dart';
 import 'package:nyro/features/player/data/music_audio_handler.dart';
 import 'package:nyro/features/player/data/playback_repository.dart';
@@ -161,5 +164,240 @@ void main() {
     expect(handler.currentSnapshot.queue.isEmpty, isTrue);
     expect(handler.currentSnapshot.isPlaying, isFalse);
     expect(engine.stopCallCount, 1);
+  });
+
+  test(
+    'restoreSavedState aborts if user starts playback before restore finishes',
+    () async {
+      final savedTrack = await _insertSampleTrack(libraryRepo, 10);
+      final tappedTrack = await _insertSampleTrack(libraryRepo, 11);
+      await playbackRepo.saveState(
+        currentTrackId: savedTrack.id,
+        context: const PlaybackContext.library(),
+        positionMs: 15000,
+        speed: 1.0,
+        repeatMode: PlaybackRepeatMode.off,
+        shuffleEnabled: false,
+      );
+
+      final restoreFuture = handler.restoreSavedState();
+      await handler.playFromSource(
+        sourceTracks: [savedTrack, tappedTrack],
+        startTrackId: tappedTrack.id,
+        context: const PlaybackContext.library(),
+      );
+      await restoreFuture;
+      await Future<void>.delayed(Duration.zero);
+
+      expect(handler.currentSnapshot.currentTrack?.id, tappedTrack.id);
+      expect(handler.currentSnapshot.isPlaying, isTrue);
+    },
+  );
+
+  test(
+    'restoreSavedState restores Library queue using persisted sort mode',
+    () async {
+      await libraryRepo.upsertScannedBatch([
+        const UpsertTrackInput(
+          volumeName: 'external_primary',
+          mediaStoreId: 21,
+          contentUri: 'content://media/external/audio/media/21',
+          title: 'Alpha Old',
+          durationMs: 180000,
+          dateAddedSeconds: 1000,
+        ),
+        const UpsertTrackInput(
+          volumeName: 'external_primary',
+          mediaStoreId: 22,
+          contentUri: 'content://media/external/audio/media/22',
+          title: 'Zebra New',
+          durationMs: 180000,
+          dateAddedSeconds: 2000,
+        ),
+      ]);
+      final ordered = await libraryRepo.getOrderedTracks();
+      final zebra = ordered.firstWhere((t) => t.title == 'Zebra New');
+
+      await playbackRepo.saveState(
+        currentTrackId: zebra.id,
+        context: const PlaybackContext.library(),
+        positionMs: 5000,
+        speed: 1.0,
+        repeatMode: PlaybackRepeatMode.off,
+        shuffleEnabled: false,
+      );
+
+      // Default sort mode is recentlyAdded -> [Zebra New, Alpha Old].
+      await handler.restoreSavedState();
+      expect(
+        handler.currentSnapshot.queue.tracks.map((t) => t.title).toList(),
+        ['Zebra New', 'Alpha Old'],
+      );
+
+      // Explicit title sort -> [Alpha Old, Zebra New].
+      await libraryRepo.setLibrarySortMode(LibrarySortMode.title);
+      final handler2 = MusicAudioHandler(
+        playbackRepository: playbackRepo,
+        libraryRepository: libraryRepo,
+        playlistRepository: PlaylistRepository(db.playlistDao),
+        engine: FakeAudioEngine(),
+      );
+      addTearDown(handler2.disposeHandler);
+
+      await handler2.restoreSavedState();
+      expect(
+        handler2.currentSnapshot.queue.tracks.map((t) => t.title).toList(),
+        ['Alpha Old', 'Zebra New'],
+      );
+    },
+  );
+
+  test('queues over 200 tracks publish window-relative queueIndex and translate skipToQueueItem', () async {
+    final tracks = [
+      for (var i = 1; i <= 300; i++)
+        Track(
+          id: i,
+          volumeName: 'external_primary',
+          mediaStoreId: i,
+          contentUri: 'content://media/external/audio/media/$i',
+          title: 'Track $i',
+          durationMs: 180000,
+          isAvailable: true,
+          createdAtMs: 1,
+          updatedAtMs: 1,
+        ),
+    ];
+
+    // Start at index 249 (track id 250) -> window starts at 100 (length 200).
+    await handler.playFromSource(
+      sourceTracks: tracks,
+      startTrackId: 250,
+      context: const PlaybackContext.library(),
+    );
+    await Future<void>.delayed(Duration.zero);
+
+    expect(handler.queue.value.length, 200);
+    expect(handler.playbackState.value.queueIndex, 149);
+
+    // MediaSession skipToQueueItem(0) maps to windowStart (100) -> track id 101,
+    // and refreshes window because index 100 is at the start edge.
+    await handler.skipToQueueItem(0);
+    await Future<void>.delayed(Duration.zero);
+
+    expect(handler.currentSnapshot.currentTrack?.id, 101);
+    expect(handler.playbackState.value.queueIndex, 50);
+  });
+
+  test('MethodChannelMediaStoreClient caches album art per contentUri even with shared albumId', () async {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    const channel = MethodChannel('test/nyro_art_cache');
+    final artB = Uint8List.fromList([1, 2, 3, 4]);
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) async {
+          final uri = (call.arguments as Map)['contentUri'] as String;
+          return uri.endsWith('/2') ? artB : null;
+        });
+    addTearDown(() {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, null);
+    });
+
+    final client = MethodChannelMediaStoreClient(methodChannel: channel);
+    const sharedAlbumId = 42;
+
+    final first = await client.loadAlbumArt(
+      contentUri: 'content://media/external/audio/media/1',
+      albumId: sharedAlbumId,
+    );
+    final second = await client.loadAlbumArt(
+      contentUri: 'content://media/external/audio/media/2',
+      albumId: sharedAlbumId,
+    );
+
+    expect(first, isNull);
+    expect(second, artB);
+    expect(
+      client.peekCachedAlbumArt(
+        contentUri: 'content://media/external/audio/media/1',
+        albumId: sharedAlbumId,
+      ),
+      isNull,
+    );
+    expect(
+      client.peekCachedAlbumArt(
+        contentUri: 'content://media/external/audio/media/2',
+        albumId: sharedAlbumId,
+      ),
+      artB,
+    );
+  });
+
+  test(
+    'track completion respects repeat off, repeat one, and repeat all',
+    () async {
+      final t1 = await _insertSampleTrack(libraryRepo, 31);
+      final t2 = await _insertSampleTrack(libraryRepo, 32);
+
+      // Repeat off: advances from t1 -> t2, then pauses and resets to 0 at end.
+      await handler.playFromSource(
+        sourceTracks: [t1, t2],
+        startTrackId: t1.id,
+        context: const PlaybackContext.library(),
+      );
+      await Future<void>.delayed(Duration.zero);
+
+      engine.emitCompleted();
+      await Future<void>.delayed(Duration.zero);
+      expect(handler.currentSnapshot.currentTrack?.id, t2.id);
+      expect(handler.currentSnapshot.isPlaying, isTrue);
+
+      await handler.setPlaybackSpeed(2.0);
+      engine.emitCompleted();
+      await Future<void>.delayed(Duration.zero);
+      expect(handler.currentSnapshot.currentTrack?.id, t2.id);
+      expect(handler.currentSnapshot.isPlaying, isFalse);
+      expect(handler.currentSnapshot.speed, 1.0);
+      expect(handler.currentPosition, Duration.zero);
+
+      // Repeat one: replays the same track from 0.
+      await handler.setRepeat(PlaybackRepeatMode.one);
+      await handler.play();
+      await handler.seek(const Duration(seconds: 40));
+      engine.emitCompleted();
+      await Future<void>.delayed(Duration.zero);
+      expect(handler.currentSnapshot.currentTrack?.id, t2.id);
+      expect(handler.currentPosition, Duration.zero);
+      expect(handler.currentSnapshot.isPlaying, isTrue);
+
+      // Repeat all: wraps from last track (t2) back to first (t1).
+      await handler.setRepeat(PlaybackRepeatMode.all);
+      engine.emitCompleted();
+      await Future<void>.delayed(Duration.zero);
+      expect(handler.currentSnapshot.currentTrack?.id, t1.id);
+      expect(handler.currentSnapshot.isPlaying, isTrue);
+    },
+  );
+
+  test('restoreSavedState falls back to Library when saved playlist is deleted and clamps position', () async {
+    final track = await _insertSampleTrack(libraryRepo, 41);
+    await playbackRepo.saveState(
+      currentTrackId: track.id,
+      context: const PlaybackContext.playlist(playlistId: 'deleted-pl'),
+      positionMs: 999999,
+      speed: 1.0,
+      repeatMode: PlaybackRepeatMode.off,
+      shuffleEnabled: false,
+    );
+
+    await handler.restoreSavedState();
+    await Future<void>.delayed(Duration.zero);
+
+    expect(
+      handler.currentSnapshot.queue.context.type,
+      PlaybackContextType.library,
+    );
+    expect(handler.currentSnapshot.currentTrack?.id, track.id);
+    expect(handler.currentSnapshot.isPlaying, isFalse);
+    expect(handler.currentPosition, const Duration(milliseconds: 180000));
   });
 }

@@ -114,9 +114,8 @@ class _NyroStartupHostState extends State<NyroStartupHost> {
       );
     }
 
-    const rtlLanguages = {'ar', 'he', 'fa', 'ur'};
     final lang = WidgetsBinding.instance.platformDispatcher.locale.languageCode;
-    final direction = rtlLanguages.contains(lang)
+    final direction = nyroRtlLanguageCodes.contains(lang)
         ? TextDirection.rtl
         : TextDirection.ltr;
 

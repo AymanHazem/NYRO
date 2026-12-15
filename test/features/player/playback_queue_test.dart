@@ -151,7 +151,7 @@ void main() {
         context: const PlaybackContext.library(),
       );
 
-      final withAppend = queue.appendTrack(_track(4)).appendTrack(_track(5));
+      final withAppend = queue.appendTracks([_track(4), _track(5)]);
       expect(withAppend.trackIds, [1, 2, 3, 4, 5]);
       expect(withAppend.currentIndex, 0);
 

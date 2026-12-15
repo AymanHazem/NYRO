@@ -1,4 +1,3 @@
-import 'package:flutter/physics.dart' show SpringDescription, SpringSimulation;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -450,44 +449,18 @@ class FullPlayerScreen extends ConsumerWidget {
   }
 }
 
-class _SwipeToDismissPlayer extends StatefulWidget {
+class _SwipeToDismissPlayer extends StatelessWidget {
   const _SwipeToDismissPlayer({required this.enabled, required this.child});
 
   final bool enabled;
   final Widget child;
 
-  @override
-  State<_SwipeToDismissPlayer> createState() => _SwipeToDismissPlayerState();
-}
-
-class _SwipeToDismissPlayerState extends State<_SwipeToDismissPlayer>
-    with SingleTickerProviderStateMixin {
-  static const SpringDescription _snapSpring = SpringDescription(
-    mass: 1.0,
-    stiffness: 320.0,
-    damping: 28.0,
-  );
-
-  late final AnimationController _controller;
-
-  @override
-  void initState() {
-    super.initState();
-    _controller = AnimationController.unbounded(vsync: this, value: 0.0);
-  }
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  NyroPlayerRoute? get _playerRoute {
+  NyroPlayerRoute? _playerRoute(BuildContext context) {
     final route = ModalRoute.of(context);
     return route is NyroPlayerRoute ? route : null;
   }
 
-  void _popPlayer() {
+  void _popPlayer(BuildContext context) {
     final router = GoRouter.maybeOf(context);
     if (router != null && router.canPop()) {
       router.pop();
@@ -499,123 +472,36 @@ class _SwipeToDismissPlayerState extends State<_SwipeToDismissPlayer>
     }
   }
 
-  void _onDragStart(DragStartDetails details) {
-    final route = _playerRoute;
-    if (route != null) {
-      route.startInteractiveDismiss();
-      return;
-    }
-    _controller.stop();
-  }
-
-  void _onDragUpdate(DragUpdateDetails details) {
-    final screenHeight = MediaQuery.sizeOf(context).height;
-    final route = _playerRoute;
-    if (route != null) {
-      route.updateInteractiveDismiss(details.delta.dy, screenHeight);
-      return;
-    }
-    final next = (_controller.value + details.delta.dy).clamp(
-      0.0,
-      screenHeight,
-    );
-    _controller.value = next;
-  }
-
-  void _onDragEnd(DragEndDetails details) {
-    final velocity = details.primaryVelocity ?? 0.0;
-    final screenHeight = MediaQuery.sizeOf(context).height;
-    final route = _playerRoute;
-    if (route != null) {
-      route.endInteractiveDismiss(
-        velocityPxPerSec: velocity,
-        screenHeight: screenHeight,
-        disableAnimations: MediaQuery.disableAnimationsOf(context),
-        onDismiss: _popPlayer,
-      );
-      return;
-    }
-
-    final shouldDismiss =
-        velocity > 450.0 || _controller.value > screenHeight * 0.22;
-
-    if (shouldDismiss) {
-      HapticFeedback.selectionClick();
-      if (Navigator.maybeOf(context)?.canPop() ?? false) {
-        _popPlayer();
-        return;
-      }
-    }
-
-    _snapBack(velocity);
-  }
-
-  void _onDragCancel() {
-    final route = _playerRoute;
-    if (route != null) {
-      route.endInteractiveDismiss(
-        velocityPxPerSec: 0.0,
-        screenHeight: MediaQuery.sizeOf(context).height,
-        disableAnimations: MediaQuery.disableAnimationsOf(context),
-        onDismiss: _popPlayer,
-      );
-      return;
-    }
-    _snapBack(0.0);
-  }
-
-  void _snapBack(double velocity) {
-    if (_controller.value <= 0.0) {
-      _controller.value = 0.0;
-      return;
-    }
-    if (MediaQuery.disableAnimationsOf(context)) {
-      _controller.animateTo(
-        0.0,
-        duration: NyroDurations.instant,
-        curve: NyroMotion.smoothOut,
-      );
-      return;
-    }
-    _controller.animateWith(
-      SpringSimulation(_snapSpring, _controller.value, 0.0, velocity),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     return GestureDetector(
       behavior: HitTestBehavior.translucent,
-      onVerticalDragStart: widget.enabled ? _onDragStart : null,
-      onVerticalDragUpdate: widget.enabled ? _onDragUpdate : null,
-      onVerticalDragEnd: widget.enabled ? _onDragEnd : null,
-      onVerticalDragCancel: widget.enabled ? _onDragCancel : null,
-      child: AnimatedBuilder(
-        animation: _controller,
-        child: widget.child,
-        builder: (context, child) {
-          final screenHeight = MediaQuery.sizeOf(context).height;
-          final dy = _controller.value.clamp(0.0, screenHeight);
-          final progress = screenHeight > 0
-              ? (dy / screenHeight).clamp(0.0, 1.0)
-              : 0.0;
-          final scrimAlpha = (1.0 - progress * 0.85).clamp(0.0, 1.0);
-
-          return Stack(
-            children: [
-              if (dy > 0)
-                Positioned.fill(
-                  child: IgnorePointer(
-                    child: ColoredBox(
-                      color: context.nyro.canvas.withValues(alpha: scrimAlpha),
-                    ),
-                  ),
-                ),
-              Transform.translate(offset: Offset(0, dy), child: child),
-            ],
-          );
-        },
-      ),
+      onVerticalDragStart: enabled
+          ? (_) => _playerRoute(context)?.startInteractiveDismiss()
+          : null,
+      onVerticalDragUpdate: enabled
+          ? (details) => _playerRoute(context)?.updateInteractiveDismiss(
+              details.delta.dy,
+              MediaQuery.sizeOf(context).height,
+            )
+          : null,
+      onVerticalDragEnd: enabled
+          ? (details) => _playerRoute(context)?.endInteractiveDismiss(
+              velocityPxPerSec: details.primaryVelocity ?? 0.0,
+              screenHeight: MediaQuery.sizeOf(context).height,
+              disableAnimations: MediaQuery.disableAnimationsOf(context),
+              onDismiss: () => _popPlayer(context),
+            )
+          : null,
+      onVerticalDragCancel: enabled
+          ? () => _playerRoute(context)?.endInteractiveDismiss(
+              velocityPxPerSec: 0.0,
+              screenHeight: MediaQuery.sizeOf(context).height,
+              disableAnimations: MediaQuery.disableAnimationsOf(context),
+              onDismiss: () => _popPlayer(context),
+            )
+          : null,
+      child: child,
     );
   }
 }

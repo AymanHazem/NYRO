@@ -95,13 +95,25 @@ class MediaStoreQuery(private val context: Context) {
             }
             context.contentResolver.query(collectionUri, projection, queryArgs, null)
         } else {
-            context.contentResolver.query(
-                collectionUri,
-                projection,
-                selection,
-                selectionArgs,
-                "${MediaStore.Audio.Media._ID} ASC",
-            )
+            val baseSort = "${MediaStore.Audio.Media._ID} ASC"
+            try {
+                context.contentResolver.query(
+                    collectionUri,
+                    projection,
+                    selection,
+                    selectionArgs,
+                    "$baseSort LIMIT ${limit + 1}",
+                )
+            } catch (_: IllegalArgumentException) {
+                // Some patched Android 10 MediaProviders reject inline LIMIT in sortOrder.
+                context.contentResolver.query(
+                    collectionUri,
+                    projection,
+                    selection,
+                    selectionArgs,
+                    baseSort,
+                )
+            }
         }
 
         cursor?.use { c ->

@@ -186,24 +186,6 @@ class LibraryDao extends DatabaseAccessor<AppDatabase> with _$LibraryDaoMixin {
     )..where((t) => t.id.equals(trackId))).getSingleOrNull();
   }
 
-  Future<List<TrackRow>> getTracksByIds(List<int> trackIds) async {
-    if (trackIds.isEmpty) return const [];
-    final map = <int, TrackRow>{};
-    for (final chunk in chunked(
-      trackIds.toSet().toList(),
-      AppConstants.sqlInChunkSize,
-    )) {
-      final rows = await (select(tracks)..where((t) => t.id.isIn(chunk))).get();
-      for (final row in rows) {
-        map[row.id] = row;
-      }
-    }
-    return [
-      for (final id in trackIds)
-        if (map[id] != null) map[id]!,
-    ];
-  }
-
   /// Upserts a batch of MediaStore items transactionally.
   ///
   /// Existing rows preserve their [LibraryOrders] position; genuinely new rows

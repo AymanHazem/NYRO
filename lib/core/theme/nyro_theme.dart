@@ -93,7 +93,7 @@ abstract final class NyroTheme {
       surfaceContainerHigh: NyroColors.surfaceElevated,
       surfaceContainerHighest: NyroColors.surfacePressed,
       onSurfaceVariant: NyroColors.textSecondary,
-      outline: NyroColors.borderStrong,
+      outline: NyroColors.controlBorder,
       outlineVariant: NyroColors.borderSubtle,
       error: NyroColors.error,
       onError: NyroColors.onError,
@@ -156,13 +156,13 @@ abstract final class NyroTheme {
       ),
       bodyMedium: baseTextTheme.bodyMedium?.copyWith(
         fontSize: 14,
-        height: 1.42,
+        height: 1.48,
         fontWeight: FontWeight.w400,
         color: NyroColors.textSecondary,
       ),
       bodySmall: baseTextTheme.bodySmall?.copyWith(
         fontSize: 12,
-        height: 1.38,
+        height: 1.44,
         fontWeight: FontWeight.w400,
         color: NyroColors.textSecondary,
       ),
@@ -179,7 +179,7 @@ abstract final class NyroTheme {
         color: NyroColors.textSecondary,
       ),
       labelSmall: baseTextTheme.labelSmall?.copyWith(
-        fontSize: 11,
+        fontSize: 12,
         height: 1.28,
         fontWeight: FontWeight.w500,
         color: NyroColors.textMuted,
@@ -195,7 +195,18 @@ abstract final class NyroTheme {
       return null;
     });
 
-    final defaultInputBorder = _inputBorder(NyroColors.borderSubtle);
+    final defaultInputBorder = _inputBorder(NyroColors.controlBorder);
+
+    final outlinedButtonBorderSide =
+        WidgetStateProperty.resolveWith<BorderSide>((states) {
+          if (states.contains(WidgetState.focused)) {
+            return const BorderSide(color: NyroColors.accentSoft, width: 1.5);
+          }
+          if (states.contains(WidgetState.disabled)) {
+            return const BorderSide(color: NyroColors.borderSubtle);
+          }
+          return const BorderSide(color: NyroColors.controlBorder);
+        });
 
     return ThemeData(
       useMaterial3: true,
@@ -246,7 +257,7 @@ abstract final class NyroTheme {
           ),
         ),
         showDragHandle: true,
-        dragHandleColor: NyroColors.borderStrong,
+        dragHandleColor: NyroColors.controlBorder,
         dragHandleSize: Size(36, 4),
       ),
       snackBarTheme: SnackBarThemeData(
@@ -296,12 +307,11 @@ abstract final class NyroTheme {
           disabledForegroundColor: NyroColors.textMuted,
           minimumSize: const Size(48, 48),
           padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
-          side: const BorderSide(color: NyroColors.borderStrong),
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(NyroRadius.md),
           ),
           textStyle: textTheme.labelLarge,
-        ),
+        ).copyWith(side: outlinedButtonBorderSide),
       ),
       textButtonTheme: TextButtonThemeData(
         style: TextButton.styleFrom(
@@ -319,12 +329,13 @@ abstract final class NyroTheme {
           minimumSize: const Size(48, 48),
           foregroundColor: NyroColors.textPrimary,
           disabledForegroundColor: NyroColors.textMuted,
-        ),
+        ).copyWith(side: focusBorderSide),
       ),
       chipTheme: ChipThemeData(
         backgroundColor: NyroColors.surface,
         selectedColor: NyroColors.accentTint,
         disabledColor: NyroColors.surface,
+        checkmarkColor: NyroColors.accentSoft,
         labelStyle: textTheme.labelMedium?.copyWith(
           color: NyroColors.textSecondary,
         ),
@@ -332,15 +343,23 @@ abstract final class NyroTheme {
           color: NyroColors.accentSoft,
           fontWeight: FontWeight.w600,
         ),
-        side: const BorderSide(color: NyroColors.borderSubtle),
+        side: WidgetStateBorderSide.resolveWith((states) {
+          if (states.contains(WidgetState.focused)) {
+            return const BorderSide(color: NyroColors.accentSoft, width: 1.5);
+          }
+          if (states.contains(WidgetState.selected)) {
+            return const BorderSide(color: NyroColors.accent, width: 1.4);
+          }
+          return const BorderSide(color: NyroColors.controlBorder);
+        }),
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(NyroRadius.pill),
         ),
-        showCheckmark: false,
+        showCheckmark: true,
       ),
       sliderTheme: SliderThemeData(
         activeTrackColor: NyroColors.accent,
-        inactiveTrackColor: NyroColors.borderStrong,
+        inactiveTrackColor: NyroColors.controlBorder,
         thumbColor: NyroColors.textPrimary,
         overlayColor: NyroColors.accentTint,
         trackHeight: 3.5,
@@ -371,7 +390,7 @@ abstract final class NyroTheme {
           return Colors.transparent;
         }),
         checkColor: WidgetStateProperty.all(NyroColors.textPrimary),
-        side: const BorderSide(color: NyroColors.borderStrong, width: 1.5),
+        side: const BorderSide(color: NyroColors.controlBorder, width: 1.5),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(5)),
       ),
       progressIndicatorTheme: const ProgressIndicatorThemeData(

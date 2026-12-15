@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../app/providers.dart';
 import '../../../core/constants/app_constants.dart';
+import '../../../core/theme/nyro_theme.dart';
 import '../../../core/theme/nyro_tokens.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../core/utils/text_direction_utils.dart';
@@ -147,7 +148,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                 ? const EmptyStateView(
                     icon: Icons.search_rounded,
                     title: 'Search your local library',
-                    message: 'Type a song title, artist name, or album. Everything is searched offline on your device.',
+                    message: 'Type a track title, artist name, or album. Everything is searched offline on your device.',
                   )
                 : searchAsync.when(
                     loading: () => const TrackListSkeleton(itemCount: 5),
@@ -169,7 +170,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                           icon: Icons.search_off_rounded,
                           title: 'No matching tracks',
                           message:
-                              'No local audio matched "$_debouncedQuery". Try another keyword or clear your filter.',
+                              'No local audio matched “$_debouncedQuery”. Try another keyword or clear your filter.',
                           primaryActionLabel: 'Clear search',
                           onPrimaryAction: _clearQuery,
                         );
@@ -188,7 +189,8 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                             child: Text(
                               '${formatTrackCount(results.length)} found',
                               style: Theme.of(context).textTheme.bodySmall
-                                  ?.copyWith(color: tokens.inkMuted),
+                                  ?.merge(NyroTheme.tabularStyle)
+                                  .copyWith(color: tokens.inkMuted),
                             ),
                           ),
                           Expanded(

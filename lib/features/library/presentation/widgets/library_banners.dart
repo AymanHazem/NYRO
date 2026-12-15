@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../../../app/providers.dart';
 import '../../../../core/constants/app_constants.dart';
 import '../../../../core/platform/media_store_channel.dart';
+import '../../../../core/theme/nyro_theme.dart';
 import '../../../../core/theme/nyro_tokens.dart';
 import '../../../../core/utils/formatters.dart';
 import '../../../../shared/widgets/empty_state_view.dart';
@@ -81,10 +82,11 @@ class ScanStatusBanner extends StatelessWidget {
           Expanded(
             child: Text(
               scannedCount > 0
-                  ? 'Scanning device audio ($scannedCount found)...'
-                  : 'Scanning Android MediaStore...',
+                  ? 'Scanning device audio ($scannedCount found)…'
+                  : 'Scanning Android MediaStore…',
               style: Theme.of(context).textTheme.bodySmall
-                  ?.copyWith(color: tokens.inkPrimary),
+                  ?.merge(NyroTheme.tabularStyle)
+                  .copyWith(color: tokens.inkPrimary),
             ),
           ),
         ],

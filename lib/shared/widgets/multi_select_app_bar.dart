@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/theme/nyro_theme.dart';
 import '../../core/theme/nyro_tokens.dart';
 
 /// Shared multi-select top bar used by Library and Playlist Detail screens.
@@ -27,7 +28,11 @@ class MultiSelectAppBar extends StatelessWidget implements PreferredSizeWidget {
         onPressed: onCancel,
         icon: const Icon(Icons.close_rounded),
       ),
-      title: Text('$selectedCount selected'),
+      title: Text(
+        '$selectedCount selected',
+        style: Theme.of(context).textTheme.titleLarge
+            ?.merge(NyroTheme.displayTabularStyle),
+      ),
       actions: actions,
     );
   }

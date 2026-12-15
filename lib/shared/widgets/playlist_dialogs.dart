@@ -61,7 +61,7 @@ Future<bool> showDeletePlaylistDialog({
       return AlertDialog(
         title: const Text('Delete playlist?'),
         content: Text(
-          'Delete "${playlist.name}"? Your audio files stay untouched in your library.',
+          'Delete “${playlist.name}”? Your audio files stay untouched in your library.',
         ),
         actions: [
           TextButton(
@@ -74,7 +74,7 @@ Future<bool> showDeletePlaylistDialog({
               foregroundColor: dialogContext.nyro.onError,
             ),
             onPressed: () => Navigator.pop(dialogContext, true),
-            child: const Text('Delete'),
+            child: const Text('Delete playlist'),
           ),
         ],
       );

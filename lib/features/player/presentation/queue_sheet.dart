@@ -8,6 +8,7 @@ import '../../../core/theme/nyro_tokens.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../core/utils/text_direction_utils.dart';
 import '../../../shared/widgets/nyro_motion.dart';
+import '../../../shared/widgets/nyro_transport_controls.dart';
 import '../../../shared/widgets/track_tile.dart';
 
 Future<void> showQueueSheet(BuildContext context) {
@@ -118,7 +119,9 @@ class _QueueSheetBody extends ConsumerWidget {
                       ],
                     ),
                   ),
-                  IconButton(
+                  NyroModeToggleButton(
+                    icon: Icons.shuffle_rounded,
+                    active: snapshot.isShuffled,
                     tooltip: snapshot.isShuffled
                         ? 'Disable shuffle'
                         : 'Shuffle queue',
@@ -126,12 +129,6 @@ class _QueueSheetBody extends ConsumerWidget {
                       HapticFeedback.selectionClick();
                       handler.toggleShuffle();
                     },
-                    icon: Icon(
-                      Icons.shuffle_rounded,
-                      color: snapshot.isShuffled
-                          ? tokens.accentSoft
-                          : tokens.inkSecondary,
-                    ),
                   ),
                 ],
               ),
@@ -157,7 +154,7 @@ class _QueueSheetBody extends ConsumerWidget {
                         padding: const EdgeInsets.all(NyroSpacing.xl),
                         child: Text(
                           queue.length == 1
-                              ? 'Single track in queue. Use "Add to queue" from any track menu.'
+                              ? 'Single track in queue. Use “Add to queue” from any track menu.'
                               : 'End of queue reached.',
                           textAlign: TextAlign.center,
                           style: textTheme.bodyMedium,
@@ -166,7 +163,7 @@ class _QueueSheetBody extends ConsumerWidget {
                     )
                   : ReorderableListView.builder(
                       padding: const EdgeInsets.only(bottom: NyroSpacing.lg),
-                      itemExtent: NyroLayout.trackRowHeight,
+                      itemExtent: NyroLayout.scaledTrackRowHeight(context),
                       scrollCacheExtent: const ScrollCacheExtent.pixels(500),
                       buildDefaultDragHandles: false,
                       proxyDecorator: nyroReorderProxyDecorator,
@@ -182,21 +179,84 @@ class _QueueSheetBody extends ConsumerWidget {
                       itemBuilder: (context, localIndex) {
                         final queueIndex = upNextStartIndex + localIndex;
                         final track = queue.tracks[queueIndex];
+                        final onMoveUp = localIndex > 0
+                            ? () {
+                                HapticFeedback.selectionClick();
+                                handler.reorderQueue(
+                                  queueIndex,
+                                  upNextStartIndex +
+                                      toLegacyReorderIndex(
+                                        localIndex,
+                                        localIndex - 1,
+                                      ),
+                                );
+                              }
+                            : null;
+                        final onMoveDown = localIndex < upNextCount - 1
+                            ? () {
+                                HapticFeedback.selectionClick();
+                                handler.reorderQueue(
+                                  queueIndex,
+                                  upNextStartIndex +
+                                      toLegacyReorderIndex(
+                                        localIndex,
+                                        localIndex + 1,
+                                      ),
+                                );
+                              }
+                            : null;
                         return TrackTile(
                           key: upNextKeys[localIndex],
                           track: track,
                           reorderIndex: localIndex,
+                          onMoveUp: onMoveUp,
+                          onMoveDown: onMoveDown,
                           onTap: () => handler.skipToQueueIndex(queueIndex),
-                          trailing: IconButton(
-                            tooltip: 'Remove from queue',
-                            style: NyroTheme.compactIconButtonStyle,
-                            onPressed: () =>
-                                handler.removeFromQueue(queueIndex),
-                            icon: Icon(
-                              Icons.close_rounded,
-                              size: 20,
-                              color: tokens.inkMuted,
-                            ),
+                          trailing: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (upNextCount > 1) ...[
+                                IconButton(
+                                  tooltip: 'Move up',
+                                  style: NyroTheme.compactIconButtonStyle,
+                                  onPressed: onMoveUp,
+                                  icon: Icon(
+                                    Icons.keyboard_arrow_up_rounded,
+                                    size: 20,
+                                    color: onMoveUp == null
+                                        ? tokens.inkMuted.withValues(
+                                            alpha: 0.35,
+                                          )
+                                        : tokens.inkSecondary,
+                                  ),
+                                ),
+                                IconButton(
+                                  tooltip: 'Move down',
+                                  style: NyroTheme.compactIconButtonStyle,
+                                  onPressed: onMoveDown,
+                                  icon: Icon(
+                                    Icons.keyboard_arrow_down_rounded,
+                                    size: 20,
+                                    color: onMoveDown == null
+                                        ? tokens.inkMuted.withValues(
+                                            alpha: 0.35,
+                                          )
+                                        : tokens.inkSecondary,
+                                  ),
+                                ),
+                              ],
+                              IconButton(
+                                tooltip: 'Remove from queue',
+                                style: NyroTheme.compactIconButtonStyle,
+                                onPressed: () =>
+                                    handler.removeFromQueue(queueIndex),
+                                icon: Icon(
+                                  Icons.close_rounded,
+                                  size: 20,
+                                  color: tokens.inkMuted,
+                                ),
+                              ),
+                            ],
                           ),
                         );
                       },

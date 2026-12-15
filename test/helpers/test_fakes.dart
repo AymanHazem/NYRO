@@ -30,9 +30,11 @@ class FakeMediaStoreClient implements MediaStoreClient {
   Object? pageError;
   int pageCallCount = 0;
   bool openedSettings = false;
+  bool nextOpenExternalUrlResult = true;
   bool nextShareResult = true;
   RingtoneResult nextRingtoneResult = RingtoneResult.success;
   DeviceDeleteResult nextDeviceDeleteResult = DeviceDeleteResult.deleted;
+  final List<String> openedUrls = [];
   final List<String> sharedUris = [];
   final List<String> ringtoneUris = [];
   final List<String> deletedDeviceUris = [];
@@ -64,6 +66,12 @@ class FakeMediaStoreClient implements MediaStoreClient {
   Future<bool> openAppSettings() async {
     openedSettings = true;
     return true;
+  }
+
+  @override
+  Future<bool> openExternalUrl(String url) async {
+    openedUrls.add(url);
+    return nextOpenExternalUrlResult;
   }
 
   @override

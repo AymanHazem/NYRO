@@ -88,7 +88,6 @@ class EmptyStateView extends StatelessWidget {
                 textAlign: TextAlign.center,
                 style: textTheme.bodyMedium?.copyWith(
                   color: tokens.inkSecondary,
-                  height: 1.48,
                 ),
               ),
               if (primaryActionLabel != null && onPrimaryAction != null) ...[

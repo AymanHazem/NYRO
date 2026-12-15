@@ -23,21 +23,25 @@ class LibraryUiState {
   const LibraryUiState({
     this.sortMode = LibrarySortMode.recentlyAdded,
     this.isMultiSelect = false,
+    this.isReorderMode = false,
     this.selectedTrackIds = const {},
   });
 
   final LibrarySortMode sortMode;
   final bool isMultiSelect;
+  final bool isReorderMode;
   final Set<int> selectedTrackIds;
 
   LibraryUiState copyWith({
     LibrarySortMode? sortMode,
     bool? isMultiSelect,
+    bool? isReorderMode,
     Set<int>? selectedTrackIds,
   }) {
     return LibraryUiState(
       sortMode: sortMode ?? this.sortMode,
       isMultiSelect: isMultiSelect ?? this.isMultiSelect,
+      isReorderMode: isReorderMode ?? this.isReorderMode,
       selectedTrackIds: selectedTrackIds ?? this.selectedTrackIds,
     );
   }
@@ -75,8 +79,22 @@ class LibraryController extends Notifier<LibraryUiState> {
   void enterMultiSelect([int? initialTrackId]) {
     state = state.copyWith(
       isMultiSelect: true,
+      isReorderMode: false,
       selectedTrackIds: initialTrackId == null ? const {} : {initialTrackId},
     );
+  }
+
+  void toggleReorderMode() {
+    state = state.copyWith(
+      isReorderMode: !state.isReorderMode,
+      isMultiSelect: false,
+      selectedTrackIds: const {},
+    );
+  }
+
+  void exitReorderMode() {
+    if (!state.isReorderMode) return;
+    state = state.copyWith(isReorderMode: false);
   }
 
   void toggleTrackSelection(int trackId) {

@@ -17,9 +17,9 @@ void main() {
     ) async {
       await tester.tap(find.byTooltip('Track options').first);
       await tester.pumpAndSettle();
-      await tester.ensureVisible(find.text('Delete'));
+      await tester.ensureVisible(find.text('Delete track'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Delete'));
+      await tester.tap(find.text('Delete track'));
       await tester.pumpAndSettle();
       await tester.tap(find.text(optionText));
       await tester.pumpAndSettle();
@@ -51,11 +51,11 @@ void main() {
 
         expect(find.text('Add to queue'), findsOneWidget);
         expect(find.text('Add to playlist'), findsOneWidget);
-        expect(find.text('Rename song'), findsOneWidget);
+        expect(find.text('Rename track'), findsOneWidget);
         expect(find.text('Set as ringtone'), findsOneWidget);
-        expect(find.text('Share file'), findsOneWidget);
+        expect(find.text('Share track'), findsOneWidget);
         expect(find.text('Track details'), findsOneWidget);
-        expect(find.text('Delete'), findsOneWidget);
+        expect(find.text('Delete track'), findsOneWidget);
         expect(find.text('Play next'), findsNothing);
         expect(find.text('Move to position'), findsNothing);
 
@@ -67,7 +67,7 @@ void main() {
 
         await tester.tap(find.byTooltip('Track options').first);
         await tester.pumpAndSettle();
-        await tester.tap(find.text('Share file'));
+        await tester.tap(find.text('Share track'));
         await tester.pumpAndSettle();
         expect(harness.mediaStore.sharedUris, [
           'content://media/external_primary/audio/media/301',
@@ -75,14 +75,14 @@ void main() {
 
         await tester.tap(find.byTooltip('Track options').first);
         await tester.pumpAndSettle();
-        await tester.tap(find.text('Rename song'));
+        await tester.tap(find.text('Rename track'));
         await tester.pumpAndSettle();
         await tester.enterText(find.byType(TextField), 'Alpha Renamed');
         await tester.tap(find.text('Save'));
         await tester.pumpAndSettle();
         expect(find.text('Alpha Renamed'), findsOneWidget);
 
-        await openFirstTrackDeleteOption(tester, 'Delete from library');
+        await openFirstTrackDeleteOption(tester, 'Remove from library');
         expect(find.text('Alpha Renamed'), findsNothing);
         expect(harness.mediaStore.deletedDeviceUris, isEmpty);
         expect(find.text('Beta Song'), findsOneWidget);
@@ -125,7 +125,7 @@ void main() {
 
         await harness.pumpApp(tester);
 
-        await openFirstTrackDeleteOption(tester, 'Delete from library');
+        await openFirstTrackDeleteOption(tester, 'Remove from library');
         expect(find.text('Playlist Only Track'), findsNothing);
         expect(find.text('Main Track'), findsOneWidget);
 

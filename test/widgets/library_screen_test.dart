@@ -130,11 +130,11 @@ void main() {
 
         await tester.tap(find.byTooltip('Library options'));
         await tester.pumpAndSettle();
-        expect(find.text('Manual order'), findsOneWidget);
-        expect(find.text('Title (A-Z)'), findsOneWidget);
+        expect(find.text('Manual order'), findsNothing);
+        expect(find.text('Title (A–Z)'), findsOneWidget);
         expect(find.text('Recently added'), findsOneWidget);
         expect(find.text('Artist (A-Z)'), findsNothing);
-        Navigator.of(tester.element(find.text('Manual order'))).pop();
+        Navigator.of(tester.element(find.text('Title (A–Z)'))).pop();
         await tester.pumpAndSettle();
 
         expect(find.byIcon(Icons.menu_rounded), findsNothing);

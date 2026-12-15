@@ -19,19 +19,19 @@ Future<void> showRenameTrackDialog({
   final updated = await showDialog<Track?>(
     context: context,
     builder: (_) => NyroTextInputDialog<Track?>(
-      title: 'Rename song',
-      labelText: 'Song name',
+      title: 'Rename track',
+      labelText: 'Track name',
       confirmLabel: 'Save',
       initialValue: track.displayTitle,
-      emptyErrorText: 'Song name cannot be empty.',
-      genericErrorText: 'Could not rename song. Try again.',
+      emptyErrorText: 'Track name cannot be empty.',
+      genericErrorText: 'Could not rename track. Try again.',
       textCapitalization: TextCapitalization.sentences,
       onSubmit: (name) =>
           ref.read(libraryControllerProvider.notifier).renameTrack(track, name),
     ),
   );
   if (updated != null && context.mounted) {
-    showNyroSnackBar(context, 'Renamed to "${updated.displayTitle}"');
+    showNyroSnackBar(context, 'Renamed to “${updated.displayTitle}”');
   }
 }
 
@@ -48,7 +48,7 @@ Future<void> showDeleteTrackDialog({
       final tokens = dialogContext.nyro;
       final textTheme = Theme.of(dialogContext).textTheme;
       return AlertDialog(
-        title: const Text('Delete song'),
+        title: const Text('Delete track'),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -70,8 +70,8 @@ Future<void> showDeleteTrackDialog({
             _DeleteOptionCard(
               icon: Icons.library_music_outlined,
               iconColor: tokens.inkPrimary,
-              title: 'Delete from library',
-              subtitle: 'Hides from main Library. Keeps the song in playlists and on your device.',
+              title: 'Remove from library',
+              subtitle: 'Hides from main library. Keeps the track in playlists and on your device.',
               onTap: () =>
                   Navigator.pop(dialogContext, _DeleteChoice.libraryOnly),
             ),
@@ -82,7 +82,7 @@ Future<void> showDeleteTrackDialog({
               title: 'Delete from device',
               titleColor: tokens.error,
               borderColor: tokens.error.withValues(alpha: 0.35),
-              backgroundColor: tokens.errorTint.withValues(alpha: 0.45),
+              backgroundColor: tokens.errorTint,
               subtitle: 'Permanently deletes the audio file from your phone.',
               onTap: () =>
                   Navigator.pop(dialogContext, _DeleteChoice.devicePermanent),
@@ -108,7 +108,7 @@ Future<void> showDeleteTrackDialog({
       if (context.mounted) {
         showNyroSnackBar(
           context,
-          'Removed "${track.displayTitle}" from library',
+          'Removed “${track.displayTitle}” from library',
         );
       }
     case _DeleteChoice.devicePermanent:
@@ -116,10 +116,10 @@ Future<void> showDeleteTrackDialog({
       if (!context.mounted) return;
       final message = switch (result) {
         DeviceDeleteResult.deleted =>
-          'Deleted "${track.displayTitle}" from device',
+          'Deleted “${track.displayTitle}” from device',
         DeviceDeleteResult.cancelled => 'Deletion cancelled',
         DeviceDeleteResult.failed =>
-          'Could not delete "${track.displayTitle}" from device.',
+          'Could not delete “${track.displayTitle}” from device.',
       };
       showNyroSnackBar(context, message);
   }

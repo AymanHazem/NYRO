@@ -3,12 +3,14 @@ import 'package:material_ui/material_ui.dart';
 import '../../../../core/theme/nyro_theme.dart';
 import '../../../../core/theme/nyro_tokens.dart';
 import '../../../../core/utils/formatters.dart';
+import '../../../../core/utils/text_direction_utils.dart';
 import '../../../../shared/widgets/artwork_thumbnail.dart';
 import '../../../library/domain/track.dart';
 
 class PlaylistHeader extends StatelessWidget {
   const PlaylistHeader({
     super.key,
+    required this.playlistName,
     required this.trackCount,
     required this.totalDurationMs,
     required this.coverTrack,
@@ -16,6 +18,7 @@ class PlaylistHeader extends StatelessWidget {
     required this.onShuffle,
   });
 
+  final String playlistName;
   final int trackCount;
   final int totalDurationMs;
   final Track? coverTrack;
@@ -25,6 +28,7 @@ class PlaylistHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tokens = context.nyro;
+    final textTheme = Theme.of(context).textTheme;
     return DecoratedBox(
       decoration: BoxDecoration(
         gradient: LinearGradient(
@@ -41,6 +45,7 @@ class PlaylistHeader extends StatelessWidget {
           NyroSpacing.md,
         ),
         child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             ArtworkThumbnail(
               contentUri: coverTrack?.contentUri,
@@ -54,8 +59,17 @@ class PlaylistHeader extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
+                    playlistName,
+                    textDirection: resolveTextDirection(
+                      playlistName,
+                      fallback: Directionality.of(context),
+                    ),
+                    style: textTheme.titleLarge,
+                  ),
+                  const SizedBox(height: NyroSpacing.xxs),
+                  Text(
                     formatPlaylistSubtitle(trackCount, totalDurationMs),
-                    style: Theme.of(context).textTheme.bodyMedium
+                    style: textTheme.bodyMedium
                         ?.merge(NyroTheme.tabularStyle)
                         .copyWith(color: tokens.inkSecondary),
                   ),
@@ -121,7 +135,7 @@ class PlaylistReorderBanner extends StatelessWidget {
           const SizedBox(width: NyroSpacing.xs),
           Expanded(
             child: Text(
-              'Reordering "$playlistName" only. Library and other playlists stay unchanged.',
+              'Reordering “$playlistName” only. Library and other playlists stay unchanged.',
               style: Theme.of(context).textTheme.bodySmall
                   ?.copyWith(color: tokens.inkPrimary),
             ),

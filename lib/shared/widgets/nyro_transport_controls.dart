@@ -153,7 +153,8 @@ class _NyroTransportIconPainter extends CustomPainter {
   }
 }
 
-/// Shared tactile press shell for transport buttons (Play/Pause, Skip, Mini).
+/// Shared tactile press & keyboard-focus shell for transport buttons
+/// (Play/Pause, Skip, Mini).
 class _NyroTransportButtonShell extends StatefulWidget {
   const _NyroTransportButtonShell({
     required this.tooltip,
@@ -161,15 +162,20 @@ class _NyroTransportButtonShell extends StatefulWidget {
     required this.pressedScale,
     required this.builder,
     this.touchSize,
+    this.focusBorderRadius,
+    this.isCircle = false,
   });
 
   final String tooltip;
   final VoidCallback? onPressed;
   final double pressedScale;
   final double? touchSize;
+  final BorderRadius? focusBorderRadius;
+  final bool isCircle;
   final Widget Function(
     BuildContext context,
     bool pressed,
+    bool focused,
     bool disableAnimations,
   )
   builder;
@@ -181,12 +187,14 @@ class _NyroTransportButtonShell extends StatefulWidget {
 
 class _NyroTransportButtonShellState extends State<_NyroTransportButtonShell> {
   bool _pressed = false;
+  bool _focused = false;
 
   @override
   void didUpdateWidget(covariant _NyroTransportButtonShell oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.onPressed == null && _pressed) {
-      _pressed = false;
+    if (widget.onPressed == null) {
+      if (_pressed) _pressed = false;
+      if (_focused) _focused = false;
     }
   }
 
@@ -195,8 +203,14 @@ class _NyroTransportButtonShellState extends State<_NyroTransportButtonShell> {
     setState(() => _pressed = value);
   }
 
+  void _setFocused(bool value) {
+    if (_focused == value) return;
+    setState(() => _focused = value);
+  }
+
   @override
   Widget build(BuildContext context) {
+    final tokens = context.nyro;
     final disableAnimations = MediaQuery.disableAnimationsOf(context);
     final enabled = widget.onPressed != null;
 
@@ -204,7 +218,7 @@ class _NyroTransportButtonShellState extends State<_NyroTransportButtonShell> {
       scale: _pressed && !disableAnimations ? widget.pressedScale : 1.0,
       duration: disableAnimations ? Duration.zero : NyroDurations.fast,
       curve: NyroMotion.snappy,
-      child: widget.builder(context, _pressed, disableAnimations),
+      child: widget.builder(context, _pressed, _focused, disableAnimations),
     );
 
     if (widget.touchSize != null) {
@@ -215,19 +229,36 @@ class _NyroTransportButtonShellState extends State<_NyroTransportButtonShell> {
       );
     }
 
+    final shapeBorder = widget.isCircle
+        ? const CircleBorder()
+        : RoundedRectangleBorder(
+            borderRadius:
+                widget.focusBorderRadius ??
+                BorderRadius.circular(tokens.radiusMd),
+          );
+
     return Tooltip(
       message: widget.tooltip,
       child: Semantics(
         button: true,
         enabled: enabled,
         label: widget.tooltip,
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTapDown: enabled ? (_) => _setPressed(true) : null,
-          onTapCancel: enabled ? () => _setPressed(false) : null,
-          onTapUp: enabled ? (_) => _setPressed(false) : null,
-          onTap: widget.onPressed,
-          child: content,
+        excludeSemantics: true,
+        child: Material(
+          type: MaterialType.transparency,
+          child: InkWell(
+            canRequestFocus: enabled,
+            customBorder: shapeBorder,
+            splashColor: tokens.accentTint,
+            highlightColor: tokens.surfaceHighlight,
+            focusColor: Colors.transparent,
+            onFocusChange: _setFocused,
+            onTapDown: enabled ? (_) => _setPressed(true) : null,
+            onTapCancel: enabled ? () => _setPressed(false) : null,
+            onTapUp: enabled ? (_) => _setPressed(false) : null,
+            onTap: widget.onPressed,
+            child: content,
+          ),
         ),
       ),
     );
@@ -250,12 +281,14 @@ class NyroPlayPauseButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final tokens = context.nyro;
     final label = isPlaying ? 'Pause' : 'Play';
+    final borderRadius = BorderRadius.circular(isPlaying ? 32 : 20);
 
     return _NyroTransportButtonShell(
       tooltip: label,
       onPressed: onPressed,
-      pressedScale: 0.92,
-      builder: (context, pressed, disableAnimations) {
+      pressedScale: 0.96,
+      focusBorderRadius: borderRadius,
+      builder: (context, pressed, focused, disableAnimations) {
         return AnimatedContainer(
           duration: disableAnimations ? Duration.zero : NyroDurations.normal,
           curve: NyroMotion.snappy,
@@ -263,7 +296,14 @@ class NyroPlayPauseButton extends StatelessWidget {
           height: 64,
           decoration: BoxDecoration(
             color: tokens.inkPrimary,
-            borderRadius: BorderRadius.circular(isPlaying ? 32 : 20),
+            borderRadius: borderRadius,
+            border: focused
+                ? Border.all(
+                    color: tokens.accentSoft,
+                    width: 2.5,
+                    strokeAlign: BorderSide.strokeAlignOutside,
+                  )
+                : null,
             boxShadow: [
               const BoxShadow(
                 color: Color(0x73000000),
@@ -335,9 +375,10 @@ class NyroSkipButton extends StatelessWidget {
     return _NyroTransportButtonShell(
       tooltip: tooltip,
       onPressed: onPressed,
-      pressedScale: 0.90,
+      pressedScale: 0.96,
       touchSize: 52,
-      builder: (context, pressed, disableAnimations) {
+      isCircle: true,
+      builder: (context, pressed, focused, disableAnimations) {
         return AnimatedContainer(
           duration: disableAnimations ? Duration.zero : NyroDurations.fast,
           curve: NyroMotion.snappy,
@@ -349,9 +390,12 @@ class NyroSkipButton extends StatelessWidget {
                 ? tokens.deckPressed
                 : tokens.deckElevated.withValues(alpha: enabled ? 0.92 : 0.42),
             border: Border.all(
-              color: enabled
-                  ? tokens.hairlineStrong
+              color: focused
+                  ? tokens.accentSoft
+                  : enabled
+                  ? tokens.controlBorder
                   : tokens.hairline.withValues(alpha: 0.45),
+              width: focused ? 2.0 : 1.0,
             ),
           ),
           child: Center(
@@ -395,13 +439,15 @@ class NyroMiniTransportButton extends StatelessWidget {
         : (enabled
               ? tokens.inkPrimary
               : tokens.inkMuted.withValues(alpha: 0.55));
+    final radius = BorderRadius.circular(tokens.radiusSm);
 
     return _NyroTransportButtonShell(
       tooltip: tooltip,
       onPressed: onPressed,
-      pressedScale: 0.90,
+      pressedScale: 0.96,
       touchSize: NyroLayout.compactTouchTarget,
-      builder: (context, pressed, disableAnimations) {
+      focusBorderRadius: radius,
+      builder: (context, pressed, focused, disableAnimations) {
         return AnimatedContainer(
           duration: disableAnimations ? Duration.zero : NyroDurations.fast,
           curve: NyroMotion.snappy,
@@ -411,8 +457,16 @@ class NyroMiniTransportButton extends StatelessWidget {
             color: filled
                 ? tokens.inkPrimary
                 : (pressed ? tokens.deckPressed : tokens.surfaceHighlight),
-            borderRadius: BorderRadius.circular(filled ? 12 : 11),
-            border: filled ? null : Border.all(color: tokens.hairline),
+            borderRadius: radius,
+            border: focused
+                ? Border.all(
+                    color: tokens.accentSoft,
+                    width: 2.0,
+                    strokeAlign: filled
+                        ? BorderSide.strokeAlignOutside
+                        : BorderSide.strokeAlignInside,
+                  )
+                : (filled ? null : Border.all(color: tokens.controlBorder)),
           ),
           child: Center(
             child: isBuffering
@@ -448,6 +502,57 @@ class NyroMiniTransportButton extends StatelessWidget {
           ),
         );
       },
+    );
+  }
+}
+
+/// Shared toggle icon button pairing accent color with a shape indicator bar
+/// and toggled semantics so active state never relies on color alone.
+class NyroModeToggleButton extends StatelessWidget {
+  const NyroModeToggleButton({
+    super.key,
+    required this.icon,
+    required this.active,
+    required this.tooltip,
+    required this.onPressed,
+  });
+
+  final IconData icon;
+  final bool active;
+  final String tooltip;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.nyro;
+    final disableAnimations = MediaQuery.disableAnimationsOf(context);
+    return Semantics(
+      toggled: active,
+      child: IconButton(
+        tooltip: tooltip,
+        onPressed: onPressed,
+        icon: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              icon,
+              size: 21,
+              color: active ? tokens.accentSoft : tokens.inkSecondary,
+            ),
+            const SizedBox(height: 4),
+            AnimatedContainer(
+              duration: disableAnimations ? Duration.zero : NyroDurations.fast,
+              curve: NyroMotion.snappy,
+              width: active ? 14 : 0,
+              height: 2.5,
+              decoration: BoxDecoration(
+                color: tokens.accent,
+                borderRadius: BorderRadius.circular(NyroRadius.pill),
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

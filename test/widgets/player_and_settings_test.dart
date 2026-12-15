@@ -1,12 +1,15 @@
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:nyro/core/platform/media_store_channel.dart';
+import 'package:nyro/core/theme/nyro_theme.dart';
 import 'package:nyro/features/library/domain/track.dart';
 import 'package:nyro/features/player/domain/playback_context.dart';
 import 'package:nyro/features/player/domain/playback_controller_contract.dart';
 import 'package:nyro/features/player/domain/playback_queue.dart';
 import 'package:nyro/features/player/presentation/full_player_screen.dart';
 import 'package:nyro/features/player/presentation/mini_player.dart';
+import 'package:nyro/features/player/presentation/widgets/seek_progress_section.dart';
 import 'package:nyro/features/settings/presentation/settings_screen.dart';
 import 'package:nyro/shared/widgets/artwork_thumbnail.dart';
 import 'package:nyro/shared/widgets/nyro_motion.dart';
@@ -89,6 +92,101 @@ void main() {
       expect(find.text('Playback preferences'), findsNothing);
       await harness.drainTimers(tester);
     });
+
+    testWidgets(
+      'settings screen Created by section opens creator links and falls back to clipboard copy',
+      (tester) async {
+        String? copiedText;
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          SystemChannels.platform,
+          (call) async {
+            if (call.method == 'Clipboard.setData') {
+              copiedText = (call.arguments as Map)['text'] as String?;
+            }
+            return null;
+          },
+        );
+        addTearDown(() {
+          tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+            SystemChannels.platform,
+            null,
+          );
+        });
+
+        await harness.pumpApp(tester, home: const SettingsScreen());
+
+        await tester.scrollUntilVisible(
+          find.text('Portfolio'),
+          200,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.text('Created by'), findsOneWidget);
+        expect(find.text('Ayman Hazem'), findsOneWidget);
+        expect(find.text('ayman.hazem.gassar@gmail.com'), findsOneWidget);
+
+        final expectedLinks = <String, String>{
+          'Email': 'mailto:ayman.hazem.gassar@gmail.com',
+          'GitHub': 'https://github.com/AymanHazem',
+          'LinkedIn': 'https://www.linkedin.com/in/ayman-hazem/',
+          'Portfolio': 'https://aymanhazem.vercel.app/',
+        };
+
+        for (final label in expectedLinks.keys) {
+          await tester.tap(find.text(label));
+          await tester.pumpAndSettle();
+        }
+        expect(harness.mediaStore.openedUrls, expectedLinks.values.toList());
+
+        harness.mediaStore.nextOpenExternalUrlResult = false;
+        await tester.tap(find.text('Email'));
+        await tester.pumpAndSettle();
+
+        expect(copiedText, 'ayman.hazem.gassar@gmail.com');
+        expect(find.text('Email copied to clipboard'), findsOneWidget);
+
+        await harness.drainTimers(tester);
+      },
+    );
+
+    testWidgets(
+      'settings screen Created by section survives 320x640 at 200% text scale',
+      (tester) async {
+        tester.view.physicalSize = const Size(320, 640);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        await harness.pumpApp(
+          tester,
+          child: MediaQuery(
+            data: const MediaQueryData(
+              size: Size(320, 640),
+              textScaler: TextScaler.linear(2.0),
+            ),
+            child: MaterialApp(
+              theme: NyroTheme.darkTheme,
+              home: const SettingsScreen(),
+            ),
+          ),
+        );
+
+        await tester.scrollUntilVisible(
+          find.text('Portfolio'),
+          200,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.pumpAndSettle();
+
+        expect(tester.takeException(), isNull);
+        expect(find.text('Created by'), findsOneWidget);
+        expect(find.text('Ayman Hazem'), findsOneWidget);
+        await harness.drainTimers(tester);
+      },
+    );
 
     testWidgets(
       'speed picker only exposes 1x to 3x in 0.25 steps and resets to 1x on next track',
@@ -429,7 +527,7 @@ void main() {
     });
 
     testWidgets(
-      'bottom dock switches between Library, Playlists, and Settings with smooth depth zoom and keeps inactive branches offstage once settled',
+      'bottom dock switches between Library, Playlists, and Settings with fast opacity crossfade and keeps inactive branches offstage once settled',
       (tester) async {
         try {
           harness.mediaStore.permissionStatus = AudioPermissionStatus.granted;
@@ -440,69 +538,135 @@ void main() {
           await harness.pumpApp(tester);
           expect(find.text('Tab Track'), findsOneWidget);
 
-          // Forward (Library -> Playlists): incoming zooms up (0.92 -> 1.0)
-          // while outgoing stays visible underneath and scales up (1.0 -> 1.04).
+          // Library -> Playlists: fast opacity crossfade without full-screen scaling.
           await tester.tap(find.text('Playlists'));
           await tester.pump();
-          await tester.pump(const Duration(milliseconds: 60));
-          final playlistsScales = tester
-              .widgetList<ScaleTransition>(
-                find.ancestor(
-                  of: find.text('No playlists yet'),
-                  matching: find.byType(ScaleTransition),
-                ),
-              )
-              .map((w) => w.scale.value);
-          final outgoingLibraryScales = tester
-              .widgetList<ScaleTransition>(
-                find.ancestor(
-                  of: find.text('Tab Track'),
-                  matching: find.byType(ScaleTransition),
-                ),
-              )
-              .map((w) => w.scale.value);
-          expect(playlistsScales.any((s) => s < 1.0), isTrue);
-          expect(outgoingLibraryScales.any((s) => s > 1.0), isTrue);
+          await tester.pump(const Duration(milliseconds: 50));
+          expect(
+            find.ancestor(
+              of: find.text('No playlists yet'),
+              matching: find.byType(FadeTransition),
+            ),
+            findsWidgets,
+          );
+          expect(
+            find.ancestor(
+              of: find.text('No playlists yet'),
+              matching: find.byType(ScaleTransition),
+            ),
+            findsNothing,
+          );
 
           await tester.pumpAndSettle();
           expect(find.text('No playlists yet'), findsOneWidget);
           expect(find.text('Tab Track'), findsNothing);
 
-          // Playlists -> Settings
+          // Playlists -> Settings -> Library
           await tester.tap(find.text('Settings'));
           await tester.pumpAndSettle();
           expect(find.text('Rescan music'), findsOneWidget);
 
-          // Backward (Settings -> Library): incoming settles down (1.05 -> 1.0)
-          // while outgoing peels down (1.0 -> 0.92) on top.
           await tester.tap(find.text('Library'));
-          await tester.pump();
-          await tester.pump(const Duration(milliseconds: 60));
-          final incomingLibraryScales = tester
-              .widgetList<ScaleTransition>(
-                find.ancestor(
-                  of: find.text('Tab Track'),
-                  matching: find.byType(ScaleTransition),
-                ),
-              )
-              .map((w) => w.scale.value);
-          final outgoingSettingsScales = tester
-              .widgetList<ScaleTransition>(
-                find.ancestor(
-                  of: find.text('Rescan music'),
-                  matching: find.byType(ScaleTransition),
-                ),
-              )
-              .map((w) => w.scale.value);
-          expect(incomingLibraryScales.any((s) => s > 1.0), isTrue);
-          expect(outgoingSettingsScales.any((s) => s < 1.0), isTrue);
-
           await tester.pumpAndSettle();
           expect(find.text('Tab Track'), findsOneWidget);
           expect(find.text('Rescan music'), findsNothing);
         } finally {
           await harness.drainTimers(tester);
         }
+      },
+    );
+
+    testWidgets(
+      'harmonic seek bar shows floating scrub pill on drag, commits seek, handles playback ticks, reduced motion, and zero duration',
+      (tester) async {
+        Duration? soughtTo;
+        var isPlaying = true;
+        late StateSetter setHostState;
+
+        harness.playback.emitPosition(const Duration(seconds: 60));
+
+        await harness.pumpApp(
+          tester,
+          home: Scaffold(
+            body: Center(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 24),
+                child: StatefulBuilder(
+                  builder: (context, setState) {
+                    setHostState = setState;
+                    return SeekProgressSection(
+                      trackId: 1,
+                      duration: const Duration(seconds: 200),
+                      isPlaying: isPlaying,
+                      onSeek: (pos) async {
+                        soughtTo = pos;
+                      },
+                    );
+                  },
+                ),
+              ),
+            ),
+          ),
+        );
+
+        expect(find.text('1:00'), findsOneWidget);
+        expect(find.text('3:20'), findsOneWidget);
+        expect(find.byKey(const ValueKey('seek_scrub_pill')), findsNothing);
+
+        // Live position ticks advance phase smoothly and settle cleanly.
+        harness.playback.emitPosition(const Duration(milliseconds: 60200));
+        await tester.pump(const Duration(milliseconds: 60));
+        await tester.pumpAndSettle();
+
+        // Dragging reveals floating scrub readout pill and commits seek on release.
+        final sliderFinder = find.byType(Slider);
+        final gesture = await tester.startGesture(
+          tester.getCenter(sliderFinder),
+        );
+        await tester.pump();
+        await gesture.moveBy(const Offset(60, 0));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 160));
+
+        expect(find.byKey(const ValueKey('seek_scrub_pill')), findsOneWidget);
+
+        await gesture.up();
+        await tester.pumpAndSettle();
+
+        expect(soughtTo, isNotNull);
+        expect(soughtTo!.inSeconds, greaterThan(100));
+        expect(find.byKey(const ValueKey('seek_scrub_pill')), findsNothing);
+
+        // Toggling pause and resume settles cleanly.
+        setHostState(() => isPlaying = false);
+        await tester.pumpAndSettle();
+        setHostState(() => isPlaying = true);
+        await tester.pumpAndSettle();
+
+        // Reduced motion and zero duration disable wave motion and slider cleanly.
+        await harness.pumpApp(
+          tester,
+          home: MediaQuery(
+            data: const MediaQueryData(
+              size: Size(360, 780),
+              disableAnimations: true,
+            ),
+            child: Scaffold(
+              body: Center(
+                child: SeekProgressSection(
+                  trackId: 2,
+                  duration: Duration.zero,
+                  isPlaying: true,
+                  onSeek: (_) async {},
+                ),
+              ),
+            ),
+          ),
+        );
+
+        expect(find.text('--:--'), findsOneWidget);
+        expect(tester.widget<Slider>(find.byType(Slider)).onChanged, isNull);
+        await harness.drainTimers(tester);
       },
     );
   });

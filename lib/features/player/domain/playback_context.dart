@@ -67,7 +67,7 @@ class PlaybackContext {
   const PlaybackContext.search({String? query})
     : type = PlaybackContextType.search,
       id = query,
-      label = 'Search Results';
+      label = 'Search results';
 
   final PlaybackContextType type;
   final String? id;
@@ -76,7 +76,7 @@ class PlaybackContext {
   String get displayLabel => switch (type) {
     PlaybackContextType.library => 'Library',
     PlaybackContextType.playlist => label ?? 'Playlist',
-    PlaybackContextType.search => 'Search Results',
+    PlaybackContextType.search => 'Search results',
   };
 
   bool matchesSource(PlaybackContextType sourceType, [String? sourceId]) {

@@ -71,7 +71,7 @@ class _AddToPlaylistSheetBody extends ConsumerWidget {
                       if (context.mounted) {
                         Navigator.pop(
                           context,
-                          'Added ${formatTrackCount(added)} to "${created.name}"',
+                          'Added ${formatTrackCount(added)} to “${created.name}”',
                         );
                       }
                     },
@@ -127,8 +127,8 @@ class _AddToPlaylistSheetBody extends ConsumerWidget {
                               .addTracks(item.playlist.id, trackIds);
                           if (!context.mounted) return;
                           final msg = added == 0
-                              ? 'Already in "${item.playlist.name}"'
-                              : 'Added ${formatTrackCount(added)} to "${item.playlist.name}"';
+                              ? 'Already in “${item.playlist.name}”'
+                              : 'Added ${formatTrackCount(added)} to “${item.playlist.name}”';
                           Navigator.pop(context, msg);
                         },
                       );
@@ -141,9 +141,20 @@ class _AddToPlaylistSheetBody extends ConsumerWidget {
                 ),
                 error: (_, _) => Padding(
                   padding: const EdgeInsets.all(NyroSpacing.lg),
-                  child: Text(
-                    'Could not load playlists.',
-                    style: textTheme.bodyMedium,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        'Could not load playlists. Retry to reload your playlists.',
+                        textAlign: TextAlign.center,
+                        style: textTheme.bodyMedium,
+                      ),
+                      const SizedBox(height: NyroSpacing.sm),
+                      FilledButton(
+                        onPressed: () => ref.invalidate(playlistsProvider),
+                        child: const Text('Retry'),
+                      ),
+                    ],
                   ),
                 ),
               ),

@@ -6,6 +6,7 @@ import '../../../../core/theme/nyro_theme.dart';
 import '../../../../core/theme/nyro_tokens.dart';
 import '../../../../core/utils/formatters.dart';
 import '../../../../core/utils/text_direction_utils.dart';
+import '../../../../shared/widgets/empty_state_view.dart';
 import '../../../../shared/widgets/nyro_skeleton.dart';
 import '../../../library/domain/library_sort_mode.dart';
 import '../../../library/domain/track.dart';
@@ -101,7 +102,7 @@ class _AddTracksPickerSheetState extends ConsumerState<_AddTracksPickerSheet> {
                 children: [
                   Expanded(
                     child: Text(
-                      'Add tracks from Library',
+                      'Add tracks from library',
                       style: textTheme.titleMedium,
                     ),
                   ),
@@ -113,6 +114,7 @@ class _AddTracksPickerSheetState extends ConsumerState<_AddTracksPickerSheet> {
                       _selectedIds.isEmpty
                           ? 'Add'
                           : 'Add (${_selectedIds.length})',
+                      style: NyroTheme.tabularStyle,
                     ),
                   ),
                 ],
@@ -143,8 +145,14 @@ class _AddTracksPickerSheetState extends ConsumerState<_AddTracksPickerSheet> {
             Expanded(
               child: orderedTracksAsync.when(
                 loading: () => const TrackListSkeleton(itemCount: 6),
-                error: (_, _) =>
-                    const Center(child: Text('Could not load library tracks.')),
+                error: (_, _) => EmptyStateView(
+                  icon: Icons.error_outline_rounded,
+                  title: 'Could not load library tracks',
+                  message: 'NYRO could not read your library. Retry to load your tracks.',
+                  primaryActionLabel: 'Retry',
+                  onPrimaryAction: () => ref.invalidate(libraryTracksProvider),
+                  isError: true,
+                ),
                 data: (orderedTracks) {
                   final filtered = _filteredTracks(orderedTracks);
                   if (filtered.isEmpty) {
@@ -168,15 +176,27 @@ class _AddTracksPickerSheetState extends ConsumerState<_AddTracksPickerSheet> {
                           : Row(
                               children: [
                                 if (hasDuration)
-                                  Text(
-                                    formatDurationMs(track.durationMs),
-                                    textDirection: TextDirection.ltr,
-                                    style: durationStyle,
+                                  Flexible(
+                                    fit: FlexFit.loose,
+                                    child: Text(
+                                      formatDurationMs(track.durationMs),
+                                      textDirection: TextDirection.ltr,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: durationStyle,
+                                    ),
                                   ),
                                 if (hasDuration && alreadyIn)
                                   Text(' · ', style: mutedBodyStyle),
                                 if (alreadyIn)
-                                  Text('Already added', style: mutedBodyStyle),
+                                  Flexible(
+                                    child: Text(
+                                      'Already added',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: mutedBodyStyle,
+                                    ),
+                                  ),
                               ],
                             );
 

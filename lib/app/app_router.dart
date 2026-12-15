@@ -87,9 +87,9 @@ GoRouter createNyroRouter() {
 
 final _nyroFadeCurveTween = CurveTween(curve: NyroMotion.decelerate);
 
-/// Dual-layer depth zoom transition (matching Material 3 playlist push/pop)
-/// between bottom-dock branches while preserving scroll/nav state and keeping
-/// inactive branches offstage once settled.
+/// Fast opacity crossfade (`<= 150ms`) between bottom-dock branches while
+/// preserving scroll/nav state and keeping inactive branches offstage once
+/// settled.
 class _AnimatedBranchContainer extends StatefulWidget {
   const _AnimatedBranchContainer({
     required this.currentIndex,
@@ -106,56 +106,25 @@ class _AnimatedBranchContainer extends StatefulWidget {
 
 class _AnimatedBranchContainerState extends State<_AnimatedBranchContainer>
     with SingleTickerProviderStateMixin {
-  static final Animatable<double> _forwardIncomingScale = Tween<double>(
-    begin: 0.92,
-    end: 1.0,
-  ).chain(CurveTween(curve: NyroMotion.smoothOut));
-
-  static final Animatable<double> _forwardIncomingFade = Tween<double>(
-    begin: 0.0,
-    end: 1.0,
-  ).chain(CurveTween(curve: const Interval(0.08, 0.40, curve: Curves.easeOut)));
-
-  static final Animatable<double> _forwardOutgoingScale = Tween<double>(
-    begin: 1.0,
-    end: 1.04,
-  ).chain(CurveTween(curve: NyroMotion.smoothOut));
-
-  static final Animatable<double> _backwardIncomingScale = Tween<double>(
-    begin: 1.05,
-    end: 1.0,
-  ).chain(CurveTween(curve: NyroMotion.smoothOut));
-
-  static final Animatable<double> _backwardOutgoingScale = Tween<double>(
-    begin: 1.0,
-    end: 0.92,
-  ).chain(CurveTween(curve: NyroMotion.smoothOut));
-
-  static final Animatable<double> _backwardOutgoingFade = Tween<double>(
-    begin: 1.0,
-    end: 0.0,
-  ).chain(CurveTween(curve: const Interval(0.0, 0.45, curve: Curves.easeOut)));
-
-  static final Animatable<double> _reducedIncomingFade = Tween<double>(
+  static final Animatable<double> _incomingFade = Tween<double>(
     begin: 0.0,
     end: 1.0,
   ).chain(CurveTween(curve: NyroMotion.smoothOut));
 
-  static final Animatable<double> _reducedOutgoingFade = Tween<double>(
+  static final Animatable<double> _outgoingFade = Tween<double>(
     begin: 1.0,
     end: 0.0,
   ).chain(CurveTween(curve: NyroMotion.smoothOut));
 
   late final AnimationController _controller;
   int? _outgoingIndex;
-  bool _isForward = true;
 
   @override
   void initState() {
     super.initState();
     _controller = AnimationController(
       vsync: this,
-      duration: NyroDurations.normal,
+      duration: NyroDurations.fast,
       value: 1.0,
     )..addStatusListener(_handleStatusChanged);
   }
@@ -171,10 +140,9 @@ class _AnimatedBranchContainerState extends State<_AnimatedBranchContainer>
     super.didUpdateWidget(oldWidget);
     if (widget.currentIndex != oldWidget.currentIndex) {
       _outgoingIndex = oldWidget.currentIndex;
-      _isForward = widget.currentIndex > oldWidget.currentIndex;
       _controller.duration = MediaQuery.disableAnimationsOf(context)
           ? NyroDurations.instant
-          : NyroDurations.normal;
+          : NyroDurations.fast;
       _controller.forward(from: 0.0);
     }
   }
@@ -186,35 +154,17 @@ class _AnimatedBranchContainerState extends State<_AnimatedBranchContainer>
     super.dispose();
   }
 
-  Widget _buildBranchLayer(int index, {required bool disableAnimations}) {
+  Widget _buildBranchLayer(int index) {
     final isIncoming = index == widget.currentIndex;
     final isOutgoing = index == _outgoingIndex && _controller.isAnimating;
     final isVisible = isIncoming || isOutgoing;
 
     Animation<double> opacity = const AlwaysStoppedAnimation<double>(1.0);
-    Animation<double> scale = const AlwaysStoppedAnimation<double>(1.0);
-
     if (_outgoingIndex != null && _controller.isAnimating) {
-      if (disableAnimations) {
-        if (isIncoming) {
-          opacity = _controller.drive(_reducedIncomingFade);
-        } else if (isOutgoing) {
-          opacity = _controller.drive(_reducedOutgoingFade);
-        }
-      } else if (_isForward) {
-        if (isIncoming) {
-          opacity = _controller.drive(_forwardIncomingFade);
-          scale = _controller.drive(_forwardIncomingScale);
-        } else if (isOutgoing) {
-          scale = _controller.drive(_forwardOutgoingScale);
-        }
-      } else {
-        if (isIncoming) {
-          scale = _controller.drive(_backwardIncomingScale);
-        } else if (isOutgoing) {
-          opacity = _controller.drive(_backwardOutgoingFade);
-          scale = _controller.drive(_backwardOutgoingScale);
-        }
+      if (isIncoming) {
+        opacity = _controller.drive(_incomingFade);
+      } else if (isOutgoing) {
+        opacity = _controller.drive(_outgoingFade);
       }
     }
 
@@ -229,11 +179,7 @@ class _AnimatedBranchContainerState extends State<_AnimatedBranchContainer>
             child: RepaintBoundary(
               child: FadeTransition(
                 opacity: opacity,
-                child: ScaleTransition(
-                  scale: scale,
-                  filterQuality: FilterQuality.medium,
-                  child: widget.children[index],
-                ),
+                child: widget.children[index],
               ),
             ),
           ),
@@ -244,21 +190,16 @@ class _AnimatedBranchContainerState extends State<_AnimatedBranchContainer>
 
   @override
   Widget build(BuildContext context) {
-    final disableAnimations = MediaQuery.disableAnimationsOf(context);
     final outgoing = _outgoingIndex;
     final order = <int>[
       for (var i = 0; i < widget.children.length; i++)
         if (i != widget.currentIndex && i != outgoing) i,
-      if (outgoing != null && _isForward) outgoing,
+      ?outgoing,
       widget.currentIndex,
-      if (outgoing != null && !_isForward) outgoing,
     ];
 
     return Stack(
-      children: [
-        for (final index in order)
-          _buildBranchLayer(index, disableAnimations: disableAnimations),
-      ],
+      children: [for (final index in order) _buildBranchLayer(index)],
     );
   }
 }

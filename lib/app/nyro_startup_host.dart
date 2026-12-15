@@ -114,8 +114,14 @@ class _NyroStartupHostState extends State<NyroStartupHost> {
       );
     }
 
+    const rtlLanguages = {'ar', 'he', 'fa', 'ur'};
+    final lang = WidgetsBinding.instance.platformDispatcher.locale.languageCode;
+    final direction = rtlLanguages.contains(lang)
+        ? TextDirection.rtl
+        : TextDirection.ltr;
+
     return Directionality(
-      textDirection: TextDirection.ltr,
+      textDirection: direction,
       child: ColoredBox(color: NyroColors.background, child: content),
     );
   }

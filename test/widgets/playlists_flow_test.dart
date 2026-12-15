@@ -46,7 +46,7 @@ void main() {
         await tester.tap(find.text('Delete playlist'));
         await tester.pumpAndSettle();
         expect(find.text('Delete playlist?'), findsOneWidget);
-        await tester.tap(find.text('Delete'));
+        await tester.tap(find.widgetWithText(FilledButton, 'Delete playlist'));
         await tester.pumpAndSettle();
 
         expect(find.text('No playlists yet'), findsOneWidget);
@@ -92,7 +92,7 @@ void main() {
         await tester.tap(find.text('Add tracks'));
         await tester.pumpAndSettle();
 
-        expect(find.text('Add tracks from Library'), findsOneWidget);
+        expect(find.text('Add tracks from library'), findsOneWidget);
         expect(
           tester.getTopLeft(find.text('Zebra Newest')).dy,
           lessThan(tester.getTopLeft(find.text('Middle Track')).dy),

@@ -30,6 +30,10 @@ final class _SelectTracksAction extends _LibraryMenuAction {
   const _SelectTracksAction();
 }
 
+final class _ReorderTracksAction extends _LibraryMenuAction {
+  const _ReorderTracksAction();
+}
+
 final class _SortAction extends _LibraryMenuAction {
   const _SortAction(this.mode);
   final LibrarySortMode mode;
@@ -59,6 +63,7 @@ class LibraryScreen extends ConsumerWidget {
               ref,
               uiState,
               hasTracks: visibleTracks.isNotEmpty,
+              canReorder: visibleTracks.length > 1,
               hasPermission: permissionAsync.value?.isGranted ?? false,
               isScanning: scanProgress.isScanning,
             ),
@@ -131,6 +136,14 @@ class LibraryScreen extends ConsumerWidget {
                           )
                         : null,
                   ),
+                  NyroCollapsibleBanner(
+                    child: uiState.isReorderMode
+                        ? _LibraryReorderBanner(
+                            key: const ValueKey('library_reorder_banner'),
+                            onDone: controller.exitReorderMode,
+                          )
+                        : null,
+                  ),
                   Expanded(
                     child: tracksAsync.when(
                       loading: () => const TrackListSkeleton(),
@@ -162,6 +175,7 @@ class LibraryScreen extends ConsumerWidget {
                             currentTrackId: activePlayback.trackId,
                             isPlaying: activePlayback.isPlaying,
                             isMultiSelect: uiState.isMultiSelect,
+                            isReorderMode: uiState.isReorderMode,
                             selectedTrackIds: uiState.selectedTrackIds,
                             onReorder: (oldIndex, legacyNewIndex) =>
                                 controller.reorderVisibleLibrary(
@@ -211,6 +225,7 @@ class LibraryScreen extends ConsumerWidget {
     WidgetRef ref,
     LibraryUiState uiState, {
     required bool hasTracks,
+    required bool canReorder,
     required bool hasPermission,
     required bool isScanning,
   }) {
@@ -237,7 +252,12 @@ class LibraryScreen extends ConsumerWidget {
         ],
       ),
       actions: [
-        if (hasPermission) ...[
+        if (hasPermission && uiState.isReorderMode)
+          TextButton(
+            onPressed: controller.exitReorderMode,
+            child: const Text('Done'),
+          )
+        else if (hasPermission) ...[
           IconButton(
             tooltip: 'Search library',
             onPressed: () => context.push('/search'),
@@ -252,6 +272,8 @@ class LibraryScreen extends ConsumerWidget {
                   controller.triggerRescan();
                 case _SelectTracksAction():
                   if (hasTracks) controller.enterMultiSelect();
+                case _ReorderTracksAction():
+                  if (canReorder) controller.toggleReorderMode();
                 case _SortAction(:final mode):
                   controller.setSortMode(mode);
               }
@@ -262,7 +284,7 @@ class LibraryScreen extends ConsumerWidget {
                 enabled: !isScanning,
                 child: NyroMenuRow(
                   icon: Icons.refresh_rounded,
-                  label: isScanning ? 'Scanning...' : 'Rescan library',
+                  label: isScanning ? 'Scanning…' : 'Rescan library',
                 ),
               ),
               if (hasTracks)
@@ -273,8 +295,20 @@ class LibraryScreen extends ConsumerWidget {
                     label: 'Select tracks',
                   ),
                 ),
+              if (canReorder)
+                const PopupMenuItem<_LibraryMenuAction>(
+                  value: _ReorderTracksAction(),
+                  child: NyroMenuRow(
+                    icon: Icons.reorder_rounded,
+                    label: 'Reorder tracks',
+                  ),
+                ),
               const PopupMenuDivider(),
-              for (final mode in LibrarySortMode.values)
+              // Manual order is entered only by dragging/reordering, not via sort menu.
+              for (final mode in const [
+                LibrarySortMode.title,
+                LibrarySortMode.recentlyAdded,
+              ])
                 PopupMenuItem<_LibraryMenuAction>(
                   value: _SortAction(mode),
                   child: NyroMenuRow(
@@ -343,6 +377,44 @@ class LibraryScreen extends ConsumerWidget {
           icon: const Icon(Icons.queue_music_rounded),
         ),
       ],
+    );
+  }
+}
+
+class _LibraryReorderBanner extends StatelessWidget {
+  const _LibraryReorderBanner({super.key, required this.onDone});
+
+  final VoidCallback onDone;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.nyro;
+    return Container(
+      width: double.infinity,
+      decoration: BoxDecoration(
+        color: tokens.accentTint,
+        border: Border(bottom: BorderSide(color: tokens.accentBorder)),
+      ),
+      padding: const EdgeInsetsDirectional.fromSTEB(
+        NyroSpacing.md,
+        NyroSpacing.xxs,
+        NyroSpacing.xs,
+        NyroSpacing.xxs,
+      ),
+      child: Row(
+        children: [
+          Icon(Icons.reorder_rounded, size: 18, color: tokens.accentSoft),
+          const SizedBox(width: NyroSpacing.xs),
+          Expanded(
+            child: Text(
+              'Use the arrows or hold and drag to reorder Library. Playlists stay unchanged.',
+              style: Theme.of(context).textTheme.bodySmall
+                  ?.copyWith(color: tokens.inkPrimary),
+            ),
+          ),
+          TextButton(onPressed: onDone, child: const Text('Done')),
+        ],
+      ),
     );
   }
 }

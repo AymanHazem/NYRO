@@ -1,3 +1,4 @@
+import 'package:flutter/semantics.dart' show CustomSemanticsAction;
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/theme/nyro_theme.dart';
@@ -18,6 +19,8 @@ class TrackTile extends StatelessWidget {
     this.isMultiSelect = false,
     this.isReorderMode = false,
     this.reorderIndex,
+    this.onMoveUp,
+    this.onMoveDown,
     this.onTap,
     this.onMorePressed,
     this.trailing,
@@ -30,6 +33,8 @@ class TrackTile extends StatelessWidget {
   final bool isMultiSelect;
   final bool isReorderMode;
   final int? reorderIndex;
+  final VoidCallback? onMoveUp;
+  final VoidCallback? onMoveDown;
   final VoidCallback? onTap;
   final VoidCallback? onMorePressed;
   final Widget? trailing;
@@ -41,8 +46,14 @@ class TrackTile extends StatelessWidget {
     final ambientDirection = Directionality.of(context);
     final unavailable = !track.isAvailable;
     final canDirectDrag = reorderIndex != null && !isMultiSelect;
+    final showReorderButtons =
+        trailing == null &&
+        isReorderMode &&
+        !isMultiSelect &&
+        (onMoveUp != null || onMoveDown != null);
     final hasTrailingControl =
         trailing != null ||
+        showReorderButtons ||
         (!isMultiSelect && !isReorderMode && onMorePressed != null);
 
     final backgroundColor = isSelected
@@ -80,32 +91,42 @@ class TrackTile extends StatelessWidget {
           Row(
             children: [
               if (unavailable)
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 6,
-                    vertical: 1,
-                  ),
-                  margin: const EdgeInsetsDirectional.only(end: 6),
-                  decoration: BoxDecoration(
-                    color: tokens.errorTint,
-                    borderRadius: BorderRadius.circular(4),
-                  ),
-                  child: Text(
-                    'Unavailable',
-                    style: textTheme.labelSmall?.copyWith(color: tokens.error),
+                Flexible(
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 6,
+                      vertical: 1,
+                    ),
+                    margin: const EdgeInsetsDirectional.only(end: 6),
+                    decoration: BoxDecoration(
+                      color: tokens.errorTint,
+                      borderRadius: BorderRadius.circular(4),
+                    ),
+                    child: Text(
+                      'Unavailable',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: textTheme.labelSmall?.copyWith(
+                        color: tokens.error,
+                      ),
+                    ),
                   ),
                 ),
               if (hasDuration)
-                Text(
-                  formatDurationMs(track.durationMs),
-                  textDirection: TextDirection.ltr,
-                  style: textTheme.labelSmall
-                      ?.merge(NyroTheme.tabularStyle)
-                      .copyWith(
-                        color: isCurrent
-                            ? tokens.accentSoft.withValues(alpha: 0.85)
-                            : tokens.inkMuted,
-                      ),
+                Flexible(
+                  child: Text(
+                    formatDurationMs(track.durationMs),
+                    textDirection: TextDirection.ltr,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: textTheme.labelSmall
+                        ?.merge(NyroTheme.tabularStyle)
+                        .copyWith(
+                          color: isCurrent
+                              ? tokens.accentSoft.withValues(alpha: 0.85)
+                              : tokens.inkMuted,
+                        ),
+                  ),
                 ),
             ],
           ),
@@ -161,81 +182,129 @@ class TrackTile extends StatelessWidget {
       );
     }
 
-    return SizedBox(
-      height: NyroLayout.trackRowHeight,
-      child: Material(
-        color: backgroundColor,
-        child: InkWell(
-          onTap: isReorderMode ? null : onTap,
-          splashColor: tokens.accentTint,
-          highlightColor: tokens.surfaceHighlight,
-          child: Stack(
-            children: [
-              if (isCurrent)
-                PositionedDirectional(
-                  start: 0,
-                  top: 16,
-                  bottom: 16,
-                  width: 3,
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      color: tokens.accent,
-                      borderRadius: const BorderRadiusDirectional.horizontal(
-                        end: Radius.circular(3),
+    final customSemanticsActions = <CustomSemanticsAction, VoidCallback>{
+      const CustomSemanticsAction(label: 'Move up'): ?onMoveUp,
+      const CustomSemanticsAction(label: 'Move down'): ?onMoveDown,
+    };
+
+    return Semantics(
+      checked: isMultiSelect ? isSelected : null,
+      selected: isMultiSelect ? isSelected : null,
+      customSemanticsActions: customSemanticsActions.isEmpty
+          ? null
+          : customSemanticsActions,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: NyroLayout.trackRowHeight),
+        child: Material(
+          color: backgroundColor,
+          child: InkWell(
+            onTap: isReorderMode ? null : onTap,
+            splashColor: tokens.accentTint,
+            highlightColor: tokens.surfaceHighlight,
+            child: Stack(
+              children: [
+                if (isCurrent)
+                  PositionedDirectional(
+                    start: 0,
+                    top: 16,
+                    bottom: 16,
+                    width: 3,
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: tokens.accent,
+                        borderRadius: const BorderRadiusDirectional.horizontal(
+                          end: Radius.circular(3),
+                        ),
                       ),
                     ),
                   ),
-                ),
-              Padding(
-                padding: EdgeInsetsDirectional.fromSTEB(
-                  NyroSpacing.md,
-                  10,
-                  hasTrailingControl ? NyroSpacing.xxs : NyroSpacing.md,
-                  10,
-                ),
-                child: Row(
-                  children: [
-                    if (isMultiSelect) ...[
-                      SizedBox(
-                        width: NyroLayout.compactTouchTarget,
-                        height: NyroLayout.compactTouchTarget,
-                        child: Checkbox(
-                          value: isSelected,
-                          onChanged: (_) => onTap?.call(),
+                Padding(
+                  padding: EdgeInsetsDirectional.fromSTEB(
+                    NyroSpacing.md,
+                    10,
+                    hasTrailingControl ? NyroSpacing.xxs : NyroSpacing.md,
+                    10,
+                  ),
+                  child: Row(
+                    children: [
+                      if (isMultiSelect) ...[
+                        ExcludeSemantics(
+                          child: Focus(
+                            canRequestFocus: false,
+                            descendantsAreFocusable: false,
+                            child: SizedBox(
+                              width: NyroLayout.compactTouchTarget,
+                              height: NyroLayout.compactTouchTarget,
+                              child: Checkbox(
+                                value: isSelected,
+                                onChanged: (_) => onTap?.call(),
+                              ),
+                            ),
+                          ),
                         ),
-                      ),
-                      const SizedBox(width: NyroSpacing.xxs),
+                        const SizedBox(width: NyroSpacing.xxs),
+                      ],
+                      Expanded(child: dragContent),
+                      if (trailing != null)
+                        trailing!
+                      else if (showReorderButtons)
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            IconButton(
+                              tooltip: 'Move up',
+                              style: NyroTheme.compactIconButtonStyle,
+                              onPressed: onMoveUp,
+                              icon: Icon(
+                                Icons.keyboard_arrow_up_rounded,
+                                size: 20,
+                                color: onMoveUp == null
+                                    ? tokens.inkMuted.withValues(alpha: 0.35)
+                                    : tokens.inkSecondary,
+                              ),
+                            ),
+                            IconButton(
+                              tooltip: 'Move down',
+                              style: NyroTheme.compactIconButtonStyle,
+                              onPressed: onMoveDown,
+                              icon: Icon(
+                                Icons.keyboard_arrow_down_rounded,
+                                size: 20,
+                                color: onMoveDown == null
+                                    ? tokens.inkMuted.withValues(alpha: 0.35)
+                                    : tokens.inkSecondary,
+                              ),
+                            ),
+                          ],
+                        )
+                      else if (!isMultiSelect &&
+                          !isReorderMode &&
+                          onMorePressed != null)
+                        IconButton(
+                          onPressed: onMorePressed,
+                          style: NyroTheme.compactIconButtonStyle,
+                          icon: Icon(
+                            Icons.more_vert_rounded,
+                            size: 20,
+                            color: tokens.inkSecondary,
+                          ),
+                          tooltip: 'Track options',
+                        ),
                     ],
-                    Expanded(child: dragContent),
-                    if (trailing != null)
-                      trailing!
-                    else if (!isMultiSelect &&
-                        !isReorderMode &&
-                        onMorePressed != null)
-                      IconButton(
-                        onPressed: onMorePressed,
-                        style: NyroTheme.compactIconButtonStyle,
-                        icon: Icon(
-                          Icons.more_vert_rounded,
-                          size: 20,
-                          color: tokens.inkSecondary,
-                        ),
-                        tooltip: 'Track options',
-                      ),
-                  ],
+                  ),
                 ),
-              ),
-              PositionedDirectional(
-                start:
-                    NyroSpacing.md +
-                    NyroLayout.trackArtworkSize +
-                    NyroSpacing.sm,
-                end: NyroSpacing.md,
-                bottom: 0,
-                height: 1,
-                child: ColoredBox(color: tokens.hairlineFaint),
-              ),
-            ],
+                PositionedDirectional(
+                  start:
+                      NyroSpacing.md +
+                      NyroLayout.trackArtworkSize +
+                      NyroSpacing.sm,
+                  end: NyroSpacing.md,
+                  bottom: 0,
+                  height: 1,
+                  child: ColoredBox(color: tokens.hairlineFaint),
+                ),
+              ],
+            ),
           ),
         ),
       ),

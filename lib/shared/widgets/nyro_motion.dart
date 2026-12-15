@@ -12,11 +12,13 @@ class NyroPressScale extends StatefulWidget {
   const NyroPressScale({
     super.key,
     required this.child,
-    this.pressedScale = 0.97,
+    this.pressedScale = 0.96,
+    this.enabled = true,
   });
 
   final Widget child;
   final double pressedScale;
+  final bool enabled;
 
   @override
   State<NyroPressScale> createState() => _NyroPressScaleState();
@@ -25,6 +27,14 @@ class NyroPressScale extends StatefulWidget {
 class _NyroPressScaleState extends State<NyroPressScale> {
   bool _pressed = false;
 
+  @override
+  void didUpdateWidget(covariant NyroPressScale oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!widget.enabled && _pressed) {
+      _pressed = false;
+    }
+  }
+
   void _setPressed(bool value) {
     if (_pressed == value) return;
     setState(() => _pressed = value);
@@ -32,7 +42,7 @@ class _NyroPressScaleState extends State<NyroPressScale> {
 
   @override
   Widget build(BuildContext context) {
-    if (MediaQuery.disableAnimationsOf(context)) {
+    if (!widget.enabled || MediaQuery.disableAnimationsOf(context)) {
       return widget.child;
     }
 
@@ -43,7 +53,7 @@ class _NyroPressScaleState extends State<NyroPressScale> {
       onPointerCancel: (_) => _setPressed(false),
       child: AnimatedScale(
         scale: _pressed ? widget.pressedScale : 1.0,
-        duration: NyroDurations.instant,
+        duration: NyroDurations.fast,
         curve: NyroMotion.snappy,
         child: widget.child,
       ),
@@ -92,9 +102,13 @@ Widget nyroReorderProxyDecorator(
     animation: animation,
     builder: (context, child) {
       final tokens = context.nyro;
-      final t = NyroMotion.decelerate.transform(animation.value);
+      final disableAnimations = MediaQuery.disableAnimationsOf(context);
+      final t = disableAnimations
+          ? (animation.value > 0 ? 1.0 : 0.0)
+          : NyroMotion.decelerate.transform(animation.value);
+      final scale = disableAnimations ? 1.0 : 1.0 + 0.015 * t;
       return Transform.scale(
-        scale: 1.0 + 0.015 * t,
+        scale: scale,
         child: DecoratedBox(
           decoration: BoxDecoration(
             color: Color.lerp(Colors.transparent, tokens.deckElevated, t),

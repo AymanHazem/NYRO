@@ -9,7 +9,6 @@ import '../../../core/utils/formatters.dart';
 import '../../../core/utils/text_direction_utils.dart';
 import '../../../shared/widgets/artwork_thumbnail.dart';
 import '../../../shared/widgets/empty_state_view.dart';
-import '../../../shared/widgets/nyro_motion.dart';
 import '../../../shared/widgets/nyro_skeleton.dart';
 import '../../../shared/widgets/playlist_dialogs.dart';
 import '../domain/playlist.dart';
@@ -46,10 +45,12 @@ class PlaylistsScreen extends ConsumerWidget {
       ),
       body: playlistsAsync.when(
         loading: () => const PlaylistListSkeleton(),
-        error: (_, _) => const EmptyStateView(
+        error: (_, _) => EmptyStateView(
           icon: Icons.error_outline_rounded,
           title: 'Could not load playlists',
-          message: 'Local playlist storage could not be read.',
+          message: 'Local playlist storage could not be read. Retry to reload your playlists.',
+          primaryActionLabel: 'Retry',
+          onPrimaryAction: () => ref.invalidate(playlistsProvider),
           isError: true,
         ),
         data: (playlists) {
@@ -57,7 +58,7 @@ class PlaylistsScreen extends ConsumerWidget {
             return EmptyStateView(
               icon: Icons.queue_music_rounded,
               title: 'No playlists yet',
-              message: 'Create personal playlists with their own independent track order. Reordering a playlist never changes your Library.',
+              message: 'Create personal playlists with their own independent track order. Reordering a playlist never changes your library.',
               primaryActionLabel: 'Create playlist',
               onPrimaryAction: () => _createPlaylist(context, ref),
             );
@@ -123,46 +124,43 @@ class _FeaturedPlaylistCard extends StatelessWidget {
     final tokens = context.nyro;
     final textTheme = Theme.of(context).textTheme;
 
-    return NyroPressScale(
-      pressedScale: 0.985,
-      child: Material(
-        color: tokens.deck,
-        borderRadius: BorderRadius.circular(tokens.radiusLg),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: () => context.push('/playlists/${summary.playlist.id}'),
-          splashColor: tokens.accentTint,
-          highlightColor: tokens.surfaceHighlight,
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(tokens.radiusLg),
-              border: Border.all(color: tokens.hairlineStrong),
-              gradient: LinearGradient(
-                begin: AlignmentDirectional.topStart,
-                end: AlignmentDirectional.bottomEnd,
-                colors: [
-                  tokens.accentStrong.withValues(alpha: 0.10),
-                  tokens.deck,
-                ],
-              ),
+    return Material(
+      color: tokens.deck,
+      borderRadius: BorderRadius.circular(tokens.radiusLg),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: () => context.push('/playlists/${summary.playlist.id}'),
+        splashColor: tokens.accentTint,
+        highlightColor: tokens.surfaceHighlight,
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(tokens.radiusLg),
+            border: Border.all(color: tokens.hairlineStrong),
+            gradient: LinearGradient(
+              begin: AlignmentDirectional.topStart,
+              end: AlignmentDirectional.bottomEnd,
+              colors: [
+                tokens.accentStrong.withValues(alpha: 0.10),
+                tokens.deck,
+              ],
             ),
-            child: Padding(
-              padding: const EdgeInsetsDirectional.fromSTEB(
-                NyroSpacing.md,
-                NyroSpacing.md,
-                NyroSpacing.xs,
-                NyroSpacing.md,
-              ),
-              child: _PlaylistRowContent(
-                summary: summary,
-                artworkSize: 76,
-                artworkRadius: tokens.radiusMd,
-                gap: NyroSpacing.md,
-                titleStyle: textTheme.titleLarge,
-                titleMaxLines: 2,
-                subtitleGap: 6,
-                subtitleColor: tokens.inkSecondary,
-              ),
+          ),
+          child: Padding(
+            padding: const EdgeInsetsDirectional.fromSTEB(
+              NyroSpacing.md,
+              NyroSpacing.md,
+              NyroSpacing.xs,
+              NyroSpacing.md,
+            ),
+            child: _PlaylistRowContent(
+              summary: summary,
+              artworkSize: 76,
+              artworkRadius: tokens.radiusSm,
+              gap: NyroSpacing.md,
+              titleStyle: textTheme.titleLarge,
+              titleMaxLines: 2,
+              subtitleGap: 6,
+              subtitleColor: tokens.inkSecondary,
             ),
           ),
         ),

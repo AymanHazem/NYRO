@@ -60,10 +60,13 @@ class _FilteredTracksSheetBody extends ConsumerWidget {
             Expanded(
               child: filteredAsync.when(
                 loading: () => const Center(child: CircularProgressIndicator()),
-                error: (_, _) => const EmptyStateView(
+                error: (_, _) => EmptyStateView(
                   icon: Icons.error_outline_rounded,
                   title: 'Could not load filtered tracks',
-                  message: 'Try opening this list again.',
+                  message: 'NYRO could not read your filtered tracks. Retry to reload this list.',
+                  primaryActionLabel: 'Retry',
+                  onPrimaryAction: () =>
+                      ref.invalidate(durationFilteredTracksProvider),
                   isError: true,
                 ),
                 data: (tracks) {
@@ -125,7 +128,7 @@ class _FilteredTracksSheetBody extends ConsumerWidget {
                             if (sheetContext.mounted) {
                               showNyroSnackBar(
                                 sheetContext,
-                                'Added "${track.displayTitle}" to Library',
+                                'Added “${track.displayTitle}” to library',
                               );
                             }
                           },

@@ -43,13 +43,13 @@ class FullPlayerScreen extends ConsumerWidget {
             icon: const Icon(Icons.keyboard_arrow_down_rounded, size: 28),
             onPressed: () => context.pop(),
           ),
-          title: const Text('Now Playing'),
+          title: const Text('Now playing'),
         ),
         body: EmptyStateView(
           icon: Icons.headphones_rounded,
           title: 'Nothing playing yet',
-          message: 'Pick a track from your Library or a Playlist to start listening.',
-          primaryActionLabel: 'Back to Library',
+          message: 'Pick a track from your library or a playlist to start listening.',
+          primaryActionLabel: 'Back to library',
           onPrimaryAction: () => context.pop(),
         ),
       );
@@ -59,12 +59,17 @@ class FullPlayerScreen extends ConsumerWidget {
     final contextLabel = snapshot.queue.context.displayLabel;
     final hasCustomSpeed = !AppConstants.isDefaultPlaybackSpeed(snapshot.speed);
     final disableAnimations = MediaQuery.disableAnimationsOf(context);
+    final textScale = MediaQuery.textScalerOf(context).scale(1.0);
     final usableHeight =
         MediaQuery.sizeOf(context).height -
         MediaQuery.paddingOf(context).vertical;
+    final needsScroll =
+        usableHeight < 600 ||
+        textScale > 1.15 ||
+        (snapshot.error != null && usableHeight < 760);
 
     return _SwipeToDismissPlayer(
-      enabled: usableHeight >= 600,
+      enabled: !needsScroll,
       child: Scaffold(
         backgroundColor: tokens.canvas,
         body: Stack(
@@ -94,7 +99,10 @@ class FullPlayerScreen extends ConsumerWidget {
             SafeArea(
               child: LayoutBuilder(
                 builder: (context, constraints) {
-                  final isCompact = constraints.maxHeight < 600;
+                  final isCompact =
+                      constraints.maxHeight < 600 ||
+                      textScale > 1.15 ||
+                      (snapshot.error != null && constraints.maxHeight < 760);
                   final maxArtByWidth = (constraints.maxWidth - 64).clamp(
                     172.0,
                     348.0,
@@ -208,6 +216,7 @@ class FullPlayerScreen extends ConsumerWidget {
                   final seekSection = SeekProgressSection(
                     trackId: track.id,
                     duration: snapshot.effectiveDuration,
+                    isPlaying: snapshot.isPlaying,
                     onSeek: handler.seek,
                   );
 
@@ -216,7 +225,7 @@ class FullPlayerScreen extends ConsumerWidget {
                     child: Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        _ModeToggleButton(
+                        NyroModeToggleButton(
                           icon: Icons.shuffle_rounded,
                           active: snapshot.isShuffled,
                           tooltip: snapshot.isShuffled
@@ -255,7 +264,7 @@ class FullPlayerScreen extends ConsumerWidget {
                                 }
                               : null,
                         ),
-                        _ModeToggleButton(
+                        NyroModeToggleButton(
                           icon: snapshot.repeatMode == PlaybackRepeatMode.one
                               ? Icons.repeat_one_rounded
                               : Icons.repeat_rounded,
@@ -269,6 +278,10 @@ class FullPlayerScreen extends ConsumerWidget {
                       ],
                     ),
                   );
+
+                  final speedLabel = formatSpeed(snapshot.speed);
+                  final queueIndexLabel =
+                      '${snapshot.queue.currentIndex + 1}/${snapshot.queue.length}';
 
                   final utilityConsole = DecoratedBox(
                     decoration: BoxDecoration(
@@ -284,27 +297,39 @@ class FullPlayerScreen extends ConsumerWidget {
                       child: Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          TextButton.icon(
-                            onPressed: () => showSpeedPickerSheet(
-                              context: context,
-                              currentSpeed: snapshot.speed,
-                              onChanged: handler.setPlaybackSpeed,
-                            ),
-                            icon: Icon(
-                              Icons.speed_rounded,
-                              size: 18,
-                              color: hasCustomSpeed
-                                  ? tokens.accentSoft
-                                  : tokens.inkSecondary,
-                            ),
-                            label: Text(
-                              formatSpeed(snapshot.speed),
-                              textDirection: TextDirection.ltr,
-                              style: NyroTheme.tabularStyle.copyWith(
-                                fontWeight: FontWeight.w600,
-                                color: hasCustomSpeed
-                                    ? tokens.accentSoft
-                                    : tokens.inkPrimary,
+                          Flexible(
+                            child: Tooltip(
+                              message: 'Playback speed',
+                              child: Semantics(
+                                label: 'Playback speed, $speedLabel',
+                                child: TextButton.icon(
+                                  onPressed: () => showSpeedPickerSheet(
+                                    context: context,
+                                    currentSpeed: snapshot.speed,
+                                    onChanged: handler.setPlaybackSpeed,
+                                  ),
+                                  icon: Icon(
+                                    Icons.speed_rounded,
+                                    size: 18,
+                                    color: hasCustomSpeed
+                                        ? tokens.accentSoft
+                                        : tokens.inkSecondary,
+                                  ),
+                                  label: ExcludeSemantics(
+                                    child: Text(
+                                      speedLabel,
+                                      textDirection: TextDirection.ltr,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: NyroTheme.tabularStyle.copyWith(
+                                        fontWeight: FontWeight.w600,
+                                        color: hasCustomSpeed
+                                            ? tokens.accentSoft
+                                            : tokens.inkPrimary,
+                                      ),
+                                    ),
+                                  ),
+                                ),
                               ),
                             ),
                           ),
@@ -319,19 +344,32 @@ class FullPlayerScreen extends ConsumerWidget {
                               color: tokens.inkSecondary,
                             ),
                           ),
-                          TextButton.icon(
-                            onPressed: () => showQueueSheet(context),
-                            icon: Icon(
-                              Icons.queue_music_rounded,
-                              size: 18,
-                              color: tokens.inkSecondary,
-                            ),
-                            label: Text(
-                              '${snapshot.queue.currentIndex + 1}/${snapshot.queue.length}',
-                              textDirection: TextDirection.ltr,
-                              style: NyroTheme.tabularStyle.copyWith(
-                                fontWeight: FontWeight.w600,
-                                color: tokens.inkPrimary,
+                          Flexible(
+                            child: Tooltip(
+                              message: 'Open queue',
+                              child: Semantics(
+                                label:
+                                    'Open queue, track ${snapshot.queue.currentIndex + 1} of ${snapshot.queue.length}',
+                                child: TextButton.icon(
+                                  onPressed: () => showQueueSheet(context),
+                                  icon: Icon(
+                                    Icons.queue_music_rounded,
+                                    size: 18,
+                                    color: tokens.inkSecondary,
+                                  ),
+                                  label: ExcludeSemantics(
+                                    child: Text(
+                                      queueIndexLabel,
+                                      textDirection: TextDirection.ltr,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: NyroTheme.tabularStyle.copyWith(
+                                        fontWeight: FontWeight.w600,
+                                        color: tokens.inkPrimary,
+                                      ),
+                                    ),
+                                  ),
+                                ),
                               ),
                             ),
                           ),
@@ -597,7 +635,6 @@ class _FavoriteToggleButton extends ConsumerWidget {
     );
 
     return NyroPressScale(
-      pressedScale: 0.88,
       child: IconButton(
         tooltip: isFavorite ? 'Remove from Favorites' : 'Add to Favorites',
         onPressed: () async {
@@ -609,8 +646,8 @@ class _FavoriteToggleButton extends ConsumerWidget {
             showNyroSnackBar(
               context,
               added
-                  ? 'Added "${track.displayTitle}" to Favorites'
-                  : 'Removed "${track.displayTitle}" from Favorites',
+                  ? 'Added “${track.displayTitle}” to Favorites'
+                  : 'Removed “${track.displayTitle}” from Favorites',
             );
           }
         },
@@ -618,54 +655,6 @@ class _FavoriteToggleButton extends ConsumerWidget {
           isFavorite ? Icons.favorite_rounded : Icons.favorite_border_rounded,
           size: 24,
           color: isFavorite ? tokens.accent : tokens.inkSecondary,
-        ),
-      ),
-    );
-  }
-}
-
-class _ModeToggleButton extends StatelessWidget {
-  const _ModeToggleButton({
-    required this.icon,
-    required this.active,
-    required this.tooltip,
-    required this.onPressed,
-  });
-
-  final IconData icon;
-  final bool active;
-  final String tooltip;
-  final VoidCallback onPressed;
-
-  @override
-  Widget build(BuildContext context) {
-    final tokens = context.nyro;
-    final disableAnimations = MediaQuery.disableAnimationsOf(context);
-    return Semantics(
-      toggled: active,
-      child: IconButton(
-        tooltip: tooltip,
-        onPressed: onPressed,
-        icon: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(
-              icon,
-              size: 21,
-              color: active ? tokens.accentSoft : tokens.inkSecondary,
-            ),
-            const SizedBox(height: 4),
-            AnimatedContainer(
-              duration: disableAnimations ? Duration.zero : NyroDurations.fast,
-              curve: NyroMotion.snappy,
-              width: active ? 14 : 0,
-              height: 2.5,
-              decoration: BoxDecoration(
-                color: tokens.accent,
-                borderRadius: BorderRadius.circular(NyroRadius.pill),
-              ),
-            ),
-          ],
         ),
       ),
     );

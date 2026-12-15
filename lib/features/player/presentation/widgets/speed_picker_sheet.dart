@@ -82,15 +82,19 @@ class _SpeedPickerSheetState extends State<_SpeedPickerSheet> {
                     .copyWith(color: tokens.accentSoft),
               ),
             ),
-            Slider(
-              value: _speed.clamp(
-                AppConstants.minPlaybackSpeed,
-                AppConstants.maxPlaybackSpeed,
+            Semantics(
+              label: 'Playback speed',
+              child: Slider(
+                value: _speed.clamp(
+                  AppConstants.minPlaybackSpeed,
+                  AppConstants.maxPlaybackSpeed,
+                ),
+                min: AppConstants.minPlaybackSpeed,
+                max: AppConstants.maxPlaybackSpeed,
+                divisions: AppConstants.speedPresets.length - 1,
+                semanticFormatterCallback: formatSpeed,
+                onChanged: _updateSpeed,
               ),
-              min: AppConstants.minPlaybackSpeed,
-              max: AppConstants.maxPlaybackSpeed,
-              divisions: AppConstants.speedPresets.length - 1,
-              onChanged: _updateSpeed,
             ),
             const SizedBox(height: NyroSpacing.xs),
             Wrap(

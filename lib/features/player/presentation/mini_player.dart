@@ -159,22 +159,19 @@ class MiniPlayer extends ConsumerWidget {
           NyroSpacing.sm,
           NyroSpacing.xs,
         ),
-        child: NyroPressScale(
-          pressedScale: 0.985,
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              borderRadius: borderRadius,
-              boxShadow: tokens.dockShadow,
-            ),
-            child: ClipRRect(
-              borderRadius: borderRadius,
-              child: disableAnimations
-                  ? content
-                  : BackdropFilter(
-                      filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
-                      child: content,
-                    ),
-            ),
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            borderRadius: borderRadius,
+            boxShadow: tokens.dockShadow,
+          ),
+          child: ClipRRect(
+            borderRadius: borderRadius,
+            child: disableAnimations
+                ? content
+                : BackdropFilter(
+                    filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
+                    child: content,
+                  ),
           ),
         ),
       );

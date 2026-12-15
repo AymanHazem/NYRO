@@ -2,7 +2,7 @@ import 'track.dart';
 
 enum LibrarySortMode {
   manual('Manual order'),
-  title('Title (A-Z)'),
+  title('Title (A–Z)'),
   recentlyAdded('Recently added');
 
   const LibrarySortMode(this.label);

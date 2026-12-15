@@ -1,4 +1,5 @@
 import 'package:flutter/scheduler.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/theme/nyro_tokens.dart';
@@ -174,19 +175,38 @@ class _NyroLaunchIntroState extends State<NyroLaunchIntro>
     return IgnorePointer(
       // Release touch immediately once exit fade starts so Library is tappable.
       ignoring: _phase == _IntroPhase.exiting,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: _handleTapToSkip,
-        child: Semantics(
-          label: 'NYRO',
-          child: FadeTransition(
-            opacity: _exitOpacity,
-            child: ColoredBox(
-              color: NyroColors.background,
-              child: Center(
-                child: _reducedMotion
-                    ? emblem
-                    : ScaleTransition(scale: _exitScale, child: emblem),
+      child: FocusableActionDetector(
+        enabled: _phase != _IntroPhase.exiting,
+        autofocus: true,
+        shortcuts: const <ShortcutActivator, Intent>{
+          SingleActivator(LogicalKeyboardKey.enter): ActivateIntent(),
+          SingleActivator(LogicalKeyboardKey.space): ActivateIntent(),
+          SingleActivator(LogicalKeyboardKey.escape): ActivateIntent(),
+        },
+        actions: <Type, Action<Intent>>{
+          ActivateIntent: CallbackAction<ActivateIntent>(
+            onInvoke: (_) {
+              _handleTapToSkip();
+              return null;
+            },
+          ),
+        },
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: _handleTapToSkip,
+          child: Semantics(
+            button: true,
+            label: 'Skip NYRO intro',
+            onTap: _handleTapToSkip,
+            child: FadeTransition(
+              opacity: _exitOpacity,
+              child: ColoredBox(
+                color: NyroColors.background,
+                child: Center(
+                  child: _reducedMotion
+                      ? emblem
+                      : ScaleTransition(scale: _exitScale, child: emblem),
+                ),
               ),
             ),
           ),

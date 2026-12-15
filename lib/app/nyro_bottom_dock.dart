@@ -47,7 +47,7 @@ class _NyroBottomDock extends StatelessWidget {
     ),
     _NavItemData(
       label: 'Playlists',
-      icon: Icons.playlist_play_rounded,
+      icon: Icons.queue_music_outlined,
       selectedIcon: Icons.queue_music_rounded,
     ),
     _NavItemData(
@@ -72,8 +72,10 @@ class _NyroBottomDock extends StatelessWidget {
           ),
           child: SafeArea(
             top: false,
-            child: SizedBox(
-              height: NyroLayout.navBarHeight,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(
+                minHeight: NyroLayout.navBarHeight,
+              ),
               child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: NyroSpacing.sm),
                 child: Row(
@@ -139,37 +141,41 @@ class _NyroNavButton extends StatelessWidget {
         borderRadius: BorderRadius.circular(tokens.radiusMd),
         splashColor: tokens.accentTint,
         highlightColor: tokens.surfaceHighlight,
-        child: SizedBox(
-          height: NyroLayout.navBarHeight,
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              AnimatedContainer(
-                duration: disableAnimations
-                    ? Duration.zero
-                    : NyroDurations.fast,
-                curve: NyroMotion.snappy,
-                width: selected ? 22 : 0,
-                height: 2.5,
-                margin: const EdgeInsets.only(bottom: 6),
-                decoration: BoxDecoration(
-                  color: selected ? tokens.accent : Colors.transparent,
-                  borderRadius: BorderRadius.circular(NyroRadius.pill),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: NyroLayout.navBarHeight),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 4),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                AnimatedContainer(
+                  duration: disableAnimations
+                      ? Duration.zero
+                      : NyroDurations.fast,
+                  curve: NyroMotion.snappy,
+                  width: selected ? 22 : 0,
+                  height: 2.5,
+                  margin: const EdgeInsets.only(bottom: 6),
+                  decoration: BoxDecoration(
+                    color: selected ? tokens.accent : Colors.transparent,
+                    borderRadius: BorderRadius.circular(NyroRadius.pill),
+                  ),
                 ),
-              ),
-              Icon(
-                selected ? data.selectedIcon : data.icon,
-                size: 22,
-                color: selected ? tokens.accentSoft : tokens.inkSecondary,
-              ),
-              const SizedBox(height: 3),
-              Text(
-                data.label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: labelStyle,
-              ),
-            ],
+                Icon(
+                  selected ? data.selectedIcon : data.icon,
+                  size: 22,
+                  color: selected ? tokens.accentSoft : tokens.inkSecondary,
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  data.label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: labelStyle,
+                ),
+              ],
+            ),
           ),
         ),
       ),

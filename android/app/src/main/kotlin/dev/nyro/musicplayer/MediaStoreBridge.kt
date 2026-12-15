@@ -110,6 +110,10 @@ class MediaStoreBridge(
                 result.success(permissionHandler.openAppSettings())
             }
 
+            "openExternalUrl" -> {
+                result.success(openExternalUrl(call.argument<String>("url")))
+            }
+
             "getExternalAudioVolumes" -> {
                 runQueryAsync(result) { mediaStoreQuery.getExternalAudioVolumes() }
             }
@@ -249,6 +253,31 @@ class MediaStoreBridge(
             eventChannel.setStreamHandler(null)
         }
         workerExecutor.shutdown()
+    }
+
+    private fun openExternalUrl(urlString: String?): Boolean {
+        val trimmed = urlString?.trim()
+        if (trimmed.isNullOrEmpty()) return false
+        return try {
+            val uri = Uri.parse(trimmed)
+            val intent = when (uri.scheme?.lowercase()) {
+                "https", "http" -> Intent(Intent.ACTION_VIEW, uri).apply {
+                    addCategory(Intent.CATEGORY_BROWSABLE)
+                }
+                "mailto" -> Intent(Intent.ACTION_SENDTO, uri)
+                else -> return false
+            }
+            val activity = activityRef.get()?.takeIf { !it.isFinishing && !it.isDestroyed }
+            if (activity != null) {
+                activity.startActivity(intent)
+            } else {
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                appContext.startActivity(intent)
+            }
+            true
+        } catch (_: Exception) {
+            false
+        }
     }
 
     private fun MethodCall.requireContentUri(result: MethodChannel.Result): String? {

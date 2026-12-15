@@ -79,8 +79,8 @@ class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
       showNyroSnackBar(
         context,
         added == 0
-            ? 'Selected tracks are already in "${playlist.name}"'
-            : 'Added ${formatTrackCount(added)} to "${playlist.name}"',
+            ? 'Selected tracks are already in “${playlist.name}”'
+            : 'Added ${formatTrackCount(added)} to “${playlist.name}”',
       );
     }
   }
@@ -115,10 +115,15 @@ class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
       error: (_, _) => Scaffold(
         backgroundColor: tokens.canvas,
         appBar: AppBar(),
-        body: const EmptyStateView(
+        body: EmptyStateView(
           icon: Icons.error_outline_rounded,
           title: 'Could not load playlist',
-          message: 'This playlist could not be opened.',
+          message: 'This playlist could not be opened. Retry or go back to Playlists.',
+          primaryActionLabel: 'Retry',
+          onPrimaryAction: () =>
+              ref.invalidate(playlistDetailProvider(widget.playlistId)),
+          secondaryActionLabel: 'Back to Playlists',
+          onSecondaryAction: () => context.pop(),
           isError: true,
         ),
       ),
@@ -131,7 +136,7 @@ class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
               icon: Icons.queue_music_rounded,
               title: 'Playlist not found',
               message: 'This playlist may have been deleted.',
-              primaryActionLabel: 'Back to Playlists',
+              primaryActionLabel: 'Back to playlists',
               onPrimaryAction: () => context.pop(),
             ),
           );
@@ -174,15 +179,20 @@ class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
                 )
               : AppBar(
                   backgroundColor: Colors.transparent,
-                  title: Text(
-                    playlist.name,
-                    textDirection: resolveTextDirection(
-                      playlist.name,
-                      fallback: Directionality.of(context),
-                    ),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
+                  title: items.isEmpty
+                      ? Tooltip(
+                          message: playlist.name,
+                          child: Text(
+                            playlist.name,
+                            textDirection: resolveTextDirection(
+                              playlist.name,
+                              fallback: Directionality.of(context),
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        )
+                      : null,
                   actions: [
                     IconButton(
                       tooltip: 'Add tracks',
@@ -219,10 +229,13 @@ class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
                 ),
           body: itemsAsync.when(
             loading: () => const TrackListSkeleton(),
-            error: (_, _) => const EmptyStateView(
+            error: (_, _) => EmptyStateView(
               icon: Icons.error_outline_rounded,
               title: 'Could not load tracks',
-              message: 'Try reopening this playlist.',
+              message: 'NYRO could not read the tracks in this playlist. Retry to load them again.',
+              primaryActionLabel: 'Retry',
+              onPrimaryAction: () =>
+                  ref.invalidate(playlistTracksProvider(widget.playlistId)),
               isError: true,
             ),
             data: (_) {
@@ -230,7 +243,7 @@ class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
                 return EmptyStateView(
                   icon: Icons.playlist_add_rounded,
                   title: 'This playlist is empty',
-                  message: 'Add tracks from your library. You can arrange them in any order without changing your main Library.',
+                  message: 'Add tracks from your library. You can arrange them in any order without changing your main library.',
                   primaryActionLabel: 'Add tracks',
                   onPrimaryAction: () => _openAddTracksSheet(playlist, items),
                 );
@@ -239,6 +252,7 @@ class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
               return Column(
                 children: [
                   PlaylistHeader(
+                    playlistName: playlist.name,
                     trackCount: items.length,
                     totalDurationMs: totalMs,
                     coverTrack: firstPlayable,
@@ -309,7 +323,7 @@ class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
                           if (!mounted) return;
                           showNyroSnackBar(
                             this.context,
-                            'Removed "${track.displayTitle}" from "${playlist.name}"',
+                            'Removed “${track.displayTitle}” from “${playlist.name}”',
                           );
                         },
                       ),

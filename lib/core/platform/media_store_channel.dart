@@ -146,6 +146,7 @@ abstract class MediaStoreClient {
     bool onlyIfNotAskedBefore = true,
   });
   Future<bool> openAppSettings();
+  Future<bool> openExternalUrl(String url);
   Future<List<String>> getExternalAudioVolumes();
   Future<MediaStorePageResult> getAudioTracksPage({
     required String volumeName,
@@ -287,6 +288,20 @@ class MethodChannelMediaStoreClient implements MediaStoreClient {
       return opened ?? false;
     } catch (e) {
       AppLogger.error('MediaStoreChannel', 'Failed to open app settings', e);
+      return false;
+    }
+  }
+
+  @override
+  Future<bool> openExternalUrl(String url) async {
+    try {
+      final opened = await _methodChannel.invokeMethod<bool>(
+        'openExternalUrl',
+        <String, Object>{'url': url},
+      );
+      return opened ?? false;
+    } catch (e) {
+      AppLogger.error('MediaStoreChannel', 'Failed to open external URL', e);
       return false;
     }
   }

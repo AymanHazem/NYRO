@@ -1,11 +1,14 @@
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../app/providers.dart';
 import '../../../core/constants/app_constants.dart';
 import '../../../core/platform/media_store_channel.dart';
+import '../../../core/theme/nyro_theme.dart';
 import '../../../core/theme/nyro_tokens.dart';
 import '../../../shared/widgets/nyro_emblem.dart';
+import '../../../shared/widgets/nyro_feedback.dart';
 import '../../library/data/scan_coordinator.dart';
 import '../../library/presentation/library_controller.dart';
 import '../../library/presentation/widgets/filtered_tracks_sheet.dart';
@@ -26,7 +29,7 @@ class SettingsScreen extends ConsumerWidget {
     );
 
     final permissionLabel = switch (permissionStatus) {
-      null => permissionAsync.isLoading ? 'Checking...' : 'Unavailable',
+      null => permissionAsync.isLoading ? 'Checking…' : 'Unavailable',
       AudioPermissionStatus.granted => 'Granted',
       AudioPermissionStatus.notDetermined => 'Not requested yet',
       AudioPermissionStatus.denied => 'Denied',
@@ -94,7 +97,9 @@ class SettingsScreen extends ConsumerWidget {
                         onPressed: isPermanentlyDenied
                             ? permissionController.openSettings
                             : permissionController.requestPermission,
-                        child: Text(isPermanentlyDenied ? 'Settings' : 'Grant'),
+                        child: Text(
+                          isPermanentlyDenied ? 'Open settings' : 'Grant',
+                        ),
                       ),
               ),
               _SettingsTile(
@@ -131,8 +136,9 @@ class SettingsScreen extends ConsumerWidget {
                       ),
                 title: 'Rescan music',
                 subtitle: scanProgress.isScanning
-                    ? 'Scanning (${scanProgress.scannedCount} found)...'
+                    ? 'Scanning (${scanProgress.scannedCount} found)…'
                     : 'Updates metadata and appends newly added audio files',
+                tabularSubtitle: scanProgress.isScanning,
                 onTap: scanProgress.isScanning
                     ? null
                     : libraryController.triggerRescan,
@@ -173,9 +179,35 @@ class SettingsScreen extends ConsumerWidget {
               ),
             ],
           ),
+          const SizedBox(height: NyroSpacing.lg),
+          const _SectionHeader(title: 'Created by'),
+          _CreatorCard(
+            onOpenLink: (link) => _openCreatorLink(context, ref, link),
+            onCopyLink: (link) => _copyCreatorLink(context, link),
+          ),
         ],
       ),
     );
+  }
+
+  Future<void> _openCreatorLink(
+    BuildContext context,
+    WidgetRef ref,
+    _CreatorLink link,
+  ) async {
+    final opened = await ref
+        .read(mediaStoreClientProvider)
+        .openExternalUrl(link.url);
+    if (!opened && context.mounted) {
+      await _copyCreatorLink(context, link);
+    }
+  }
+
+  Future<void> _copyCreatorLink(BuildContext context, _CreatorLink link) async {
+    await Clipboard.setData(ClipboardData(text: link.copyValue));
+    if (context.mounted) {
+      showNyroSnackBar(context, '${link.label} copied to clipboard');
+    }
   }
 }
 
@@ -237,6 +269,7 @@ class _SettingsTile extends StatelessWidget {
     this.onTap,
     this.endPadding = NyroSpacing.md,
     this.verticalPadding = NyroSpacing.xxs,
+    this.tabularSubtitle = false,
   });
 
   final Widget leading;
@@ -246,6 +279,7 @@ class _SettingsTile extends StatelessWidget {
   final VoidCallback? onTap;
   final double endPadding;
   final double verticalPadding;
+  final bool tabularSubtitle;
 
   @override
   Widget build(BuildContext context) {
@@ -258,7 +292,10 @@ class _SettingsTile extends StatelessWidget {
       ),
       leading: leading,
       title: Text(title),
-      subtitle: Text(subtitle),
+      subtitle: Text(
+        subtitle,
+        style: tabularSubtitle ? NyroTheme.tabularStyle : null,
+      ),
       trailing: trailing,
       onTap: onTap,
     );
@@ -292,6 +329,163 @@ class _LeadingIconBadge extends StatelessWidget {
         borderRadius: BorderRadius.circular(NyroRadius.sm),
       ),
       child: Center(child: child),
+    );
+  }
+}
+
+class _CreatorLink {
+  const _CreatorLink({
+    required this.label,
+    required this.semanticLabel,
+    required this.url,
+    required this.copyValue,
+    required this.icon,
+  });
+
+  final String label;
+  final String semanticLabel;
+  final String url;
+  final String copyValue;
+  final IconData icon;
+}
+
+const _creatorEmail = 'ayman.hazem.gassar@gmail.com';
+
+const _creatorLinks = <_CreatorLink>[
+  _CreatorLink(
+    label: 'Email',
+    semanticLabel: 'Email Ayman Hazem',
+    url: 'mailto:$_creatorEmail',
+    copyValue: _creatorEmail,
+    icon: Icons.mail_outline_rounded,
+  ),
+  _CreatorLink(
+    label: 'GitHub',
+    semanticLabel: 'Open GitHub profile',
+    url: 'https://github.com/AymanHazem',
+    copyValue: 'https://github.com/AymanHazem',
+    icon: Icons.code_rounded,
+  ),
+  _CreatorLink(
+    label: 'LinkedIn',
+    semanticLabel: 'Open LinkedIn profile',
+    url: 'https://www.linkedin.com/in/ayman-hazem/',
+    copyValue: 'https://www.linkedin.com/in/ayman-hazem/',
+    icon: Icons.work_outline_rounded,
+  ),
+  _CreatorLink(
+    label: 'Portfolio',
+    semanticLabel: 'Open portfolio website',
+    url: 'https://aymanhazem.vercel.app/',
+    copyValue: 'https://aymanhazem.vercel.app/',
+    icon: Icons.language_rounded,
+  ),
+];
+
+class _CreatorCard extends StatelessWidget {
+  const _CreatorCard({required this.onOpenLink, required this.onCopyLink});
+
+  final ValueChanged<_CreatorLink> onOpenLink;
+  final ValueChanged<_CreatorLink> onCopyLink;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.nyro;
+    final theme = Theme.of(context);
+    final linkStyle = OutlinedButton.styleFrom(
+      backgroundColor: tokens.deckElevated,
+      foregroundColor: tokens.inkPrimary,
+      iconColor: tokens.accentSoft,
+      minimumSize: const Size(0, NyroLayout.compactTouchTarget),
+      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      padding: const EdgeInsets.symmetric(
+        horizontal: NyroSpacing.sm,
+        vertical: NyroSpacing.xs,
+      ),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(NyroRadius.pill),
+      ),
+      textStyle: theme.textTheme.labelMedium?.copyWith(
+        fontWeight: FontWeight.w600,
+      ),
+    );
+
+    return _SettingsGroup(
+      children: [
+        Padding(
+          padding: const EdgeInsets.all(NyroSpacing.md),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  _LeadingIconBadge(
+                    tintColor: tokens.accentTint,
+                    child: ExcludeSemantics(
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 4),
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Text(
+                            'AH',
+                            style: theme.textTheme.labelMedium?.copyWith(
+                              fontFamily: NyroTheme.displayFontFamily,
+                              fontWeight: FontWeight.w700,
+                              color: tokens.accentSoft,
+                              letterSpacing: -0.2,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: NyroSpacing.sm),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Ayman Hazem',
+                          style: theme.textTheme.titleSmall?.copyWith(
+                            color: tokens.inkPrimary,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          _creatorEmail,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: tokens.inkSecondary,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: NyroSpacing.sm),
+              Wrap(
+                spacing: NyroSpacing.xs,
+                runSpacing: NyroSpacing.xs,
+                children: [
+                  for (final link in _creatorLinks)
+                    Tooltip(
+                      message: link.semanticLabel,
+                      child: OutlinedButton.icon(
+                        style: linkStyle,
+                        onPressed: () => onOpenLink(link),
+                        onLongPress: () => onCopyLink(link),
+                        icon: Icon(link.icon, size: 16),
+                        label: Text(link.label),
+                      ),
+                    ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ],
     );
   }
 }

@@ -45,6 +45,8 @@ class NyroTrackList extends StatelessWidget {
 
   Widget _buildTile(Track track, int index, {required bool reorderable}) {
     final isCurrent = track.id == currentTrackId;
+    final reorderCallback = onReorder;
+    final canMove = reorderable && reorderCallback != null;
     return TrackTile(
       key: ValueKey('${keyPrefix}_${track.id}'),
       track: track,
@@ -54,6 +56,18 @@ class NyroTrackList extends StatelessWidget {
       isSelected: isMultiSelect && selectedTrackIds.contains(track.id),
       isReorderMode: isReorderMode,
       reorderIndex: reorderable ? index : null,
+      onMoveUp: canMove && index > 0
+          ? () {
+              HapticFeedback.selectionClick();
+              reorderCallback(index, toLegacyReorderIndex(index, index - 1));
+            }
+          : null,
+      onMoveDown: canMove && index < tracks.length - 1
+          ? () {
+              HapticFeedback.selectionClick();
+              reorderCallback(index, toLegacyReorderIndex(index, index + 1));
+            }
+          : null,
       onTap: onTrackTap == null ? null : () => onTrackTap!(track),
       onMorePressed: isMultiSelect || onTrackMorePressed == null
           ? null
@@ -64,10 +78,11 @@ class NyroTrackList extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final reorderCallback = onReorder;
+    final rowExtent = NyroLayout.scaledTrackRowHeight(context);
     if (!isMultiSelect && reorderCallback != null) {
       return ReorderableListView.builder(
         padding: padding,
-        itemExtent: NyroLayout.trackRowHeight,
+        itemExtent: rowExtent,
         scrollCacheExtent: const ScrollCacheExtent.pixels(
           NyroLayout.trackListCacheExtent,
         ),
@@ -85,7 +100,7 @@ class NyroTrackList extends StatelessWidget {
 
     return ListView.builder(
       padding: padding,
-      itemExtent: NyroLayout.trackRowHeight,
+      itemExtent: rowExtent,
       scrollCacheExtent: const ScrollCacheExtent.pixels(
         NyroLayout.trackListCacheExtent,
       ),

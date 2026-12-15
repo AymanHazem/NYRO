@@ -49,7 +49,7 @@ Future<void> showTrackActionsSheet({
                 const Divider(),
                 if (track.isAvailable)
                   ListTile(
-                    leading: const Icon(Icons.queue_music_rounded),
+                    leading: const Icon(Icons.queue_music_outlined),
                     title: const Text('Add to queue'),
                     onTap: () async {
                       Navigator.pop(sheetContext);
@@ -57,13 +57,13 @@ Future<void> showTrackActionsSheet({
                       if (context.mounted) {
                         showNyroSnackBar(
                           context,
-                          'Added "${track.displayTitle}" to queue',
+                          'Added “${track.displayTitle}” to queue',
                         );
                       }
                     },
                   ),
                 ListTile(
-                  leading: const Icon(Icons.playlist_add_rounded),
+                  leading: const Icon(Icons.playlist_add_outlined),
                   title: const Text('Add to playlist'),
                   onTap: () {
                     Navigator.pop(sheetContext);
@@ -75,7 +75,7 @@ Future<void> showTrackActionsSheet({
                 ),
                 ListTile(
                   leading: const Icon(Icons.edit_outlined),
-                  title: const Text('Rename song'),
+                  title: const Text('Rename track'),
                   onTap: () {
                     Navigator.pop(sheetContext);
                     showRenameTrackDialog(
@@ -97,17 +97,17 @@ Future<void> showTrackActionsSheet({
                       if (!context.mounted) return;
                       final message = switch (result) {
                         RingtoneResult.success =>
-                          'Set "${track.displayTitle}" as ringtone',
-                        RingtoneResult.permissionRequired => 'Allow "Modify system settings" for NYRO to set a ringtone.',
+                          'Set “${track.displayTitle}” as ringtone',
+                        RingtoneResult.permissionRequired => 'Allow “Modify system settings” for NYRO to set a ringtone.',
                         RingtoneResult.failed =>
-                          'Could not set "${track.displayTitle}" as ringtone.',
+                          'Could not set “${track.displayTitle}” as ringtone.',
                       };
                       showNyroSnackBar(context, message);
                     },
                   ),
                   ListTile(
                     leading: const Icon(Icons.share_outlined),
-                    title: const Text('Share file'),
+                    title: const Text('Share track'),
                     onTap: () async {
                       Navigator.pop(sheetContext);
                       final shared = await ref
@@ -116,7 +116,7 @@ Future<void> showTrackActionsSheet({
                       if (!shared && context.mounted) {
                         showNyroSnackBar(
                           context,
-                          'Could not share "${track.displayTitle}".',
+                          'Could not share “${track.displayTitle}”.',
                         );
                       }
                     },
@@ -127,7 +127,7 @@ Future<void> showTrackActionsSheet({
                     leading: const Icon(Icons.visibility_off_outlined),
                     title: const Text('Return to duration filter'),
                     subtitle: Text(
-                      'Hides this track from Library again without deleting the file',
+                      'Hides this track from library again without deleting the file',
                       style: mutedSubtitleStyle,
                     ),
                     onTap: () {
@@ -168,7 +168,10 @@ Future<void> showTrackActionsSheet({
                     Icons.delete_outline_rounded,
                     color: tokens.error,
                   ),
-                  title: Text('Delete', style: TextStyle(color: tokens.error)),
+                  title: Text(
+                    'Delete track',
+                    style: TextStyle(color: tokens.error),
+                  ),
                   onTap: () {
                     Navigator.pop(sheetContext);
                     showDeleteTrackDialog(

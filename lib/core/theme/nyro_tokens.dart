@@ -16,6 +16,10 @@ abstract final class NyroColors {
   static const Color borderFaint = Color(0x0DFFFFFF); // ~5% white (dividers)
   static const Color borderSubtle = Color(0x18FFFFFF); // ~9% white
   static const Color borderStrong = Color(0x2BFFFFFF); // ~17% white
+  /// WCAG 1.4.11 AA (>= 3:1) boundary color for interactive controls & tracks.
+  static const Color controlBorder = Color(
+    0xFF6C6A7D,
+  ); // 3.79:1 canvas, 3.29:1 elevated
 
   /// Text hierarchy (all >= 5.4:1 on elevated surfaces).
   static const Color textPrimary = Color(0xFFF5F3FA);
@@ -73,6 +77,18 @@ abstract final class NyroLayout {
   static const double navBarHeight = 62;
   static const double listBottomClearance = 132;
   static const double trackListCacheExtent = 600;
+
+  /// Returns [trackRowHeight] at standard text scales and scales proportionally
+  /// at large accessibility text scales (e.g. 200%) to preserve O(1) list
+  /// geometry without clipping or overflowing track metadata.
+  static double scaledTrackRowHeight(BuildContext context) {
+    final scaler = MediaQuery.textScalerOf(context);
+    if (scaler.scale(1.0) <= 1.15) return trackRowHeight;
+    final titleH = scaler.scale(15.0) * 1.38;
+    final subtitleH = scaler.scale(12.0) * 1.28;
+    final needed = 20.0 + titleH + 3.0 + subtitleH + 4.0;
+    return needed > trackRowHeight ? needed.ceilToDouble() : trackRowHeight;
+  }
 }
 
 abstract final class NyroDurations {
@@ -104,6 +120,7 @@ class NyroDesignTokens extends ThemeExtension<NyroDesignTokens> {
     required this.hairlineFaint,
     required this.hairline,
     required this.hairlineStrong,
+    required this.controlBorder,
     required this.inkPrimary,
     required this.inkSecondary,
     required this.inkMuted,
@@ -137,6 +154,7 @@ class NyroDesignTokens extends ThemeExtension<NyroDesignTokens> {
   final Color hairlineFaint;
   final Color hairline;
   final Color hairlineStrong;
+  final Color controlBorder;
   final Color inkPrimary;
   final Color inkSecondary;
   final Color inkMuted;
@@ -170,6 +188,7 @@ class NyroDesignTokens extends ThemeExtension<NyroDesignTokens> {
     hairlineFaint: NyroColors.borderFaint,
     hairline: NyroColors.borderSubtle,
     hairlineStrong: NyroColors.borderStrong,
+    controlBorder: NyroColors.controlBorder,
     inkPrimary: NyroColors.textPrimary,
     inkSecondary: NyroColors.textSecondary,
     inkMuted: NyroColors.textMuted,
@@ -217,6 +236,7 @@ class NyroDesignTokens extends ThemeExtension<NyroDesignTokens> {
     Color? hairlineFaint,
     Color? hairline,
     Color? hairlineStrong,
+    Color? controlBorder,
     Color? inkPrimary,
     Color? inkSecondary,
     Color? inkMuted,
@@ -250,6 +270,7 @@ class NyroDesignTokens extends ThemeExtension<NyroDesignTokens> {
       hairlineFaint: hairlineFaint ?? this.hairlineFaint,
       hairline: hairline ?? this.hairline,
       hairlineStrong: hairlineStrong ?? this.hairlineStrong,
+      controlBorder: controlBorder ?? this.controlBorder,
       inkPrimary: inkPrimary ?? this.inkPrimary,
       inkSecondary: inkSecondary ?? this.inkSecondary,
       inkMuted: inkMuted ?? this.inkMuted,
@@ -293,6 +314,8 @@ class NyroDesignTokens extends ThemeExtension<NyroDesignTokens> {
       hairline: Color.lerp(hairline, other.hairline, t) ?? hairline,
       hairlineStrong:
           Color.lerp(hairlineStrong, other.hairlineStrong, t) ?? hairlineStrong,
+      controlBorder:
+          Color.lerp(controlBorder, other.controlBorder, t) ?? controlBorder,
       inkPrimary: Color.lerp(inkPrimary, other.inkPrimary, t) ?? inkPrimary,
       inkSecondary:
           Color.lerp(inkSecondary, other.inkSecondary, t) ?? inkSecondary,

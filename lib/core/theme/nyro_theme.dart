@@ -47,7 +47,15 @@ abstract final class NyroTheme {
   );
 
   /// Cached ThemeData instance so widget rebuilds never reconstruct the theme.
-  static final ThemeData darkTheme = buildDarkTheme();
+  static final ThemeData darkTheme = _buildDarkTheme();
+
+  static const BorderSide _focusSide = BorderSide(
+    color: NyroColors.accentSoft,
+    width: 1.5,
+  );
+  static final RoundedRectangleBorder _mdShape = RoundedRectangleBorder(
+    borderRadius: BorderRadius.circular(NyroRadius.md),
+  );
 
   static OutlineInputBorder _inputBorder(Color color, [double width = 1.0]) {
     return OutlineInputBorder(
@@ -74,7 +82,7 @@ abstract final class NyroTheme {
     );
   }
 
-  static ThemeData buildDarkTheme() {
+  static ThemeData _buildDarkTheme() {
     const tokens = NyroDesignTokens.dark;
 
     const colorScheme = ColorScheme.dark(
@@ -189,19 +197,14 @@ abstract final class NyroTheme {
     final focusBorderSide = WidgetStateProperty.resolveWith<BorderSide?>((
       states,
     ) {
-      if (states.contains(WidgetState.focused)) {
-        return const BorderSide(color: NyroColors.accentSoft, width: 1.5);
-      }
-      return null;
+      return states.contains(WidgetState.focused) ? _focusSide : null;
     });
 
     final defaultInputBorder = _inputBorder(NyroColors.controlBorder);
 
     final outlinedButtonBorderSide =
         WidgetStateProperty.resolveWith<BorderSide>((states) {
-          if (states.contains(WidgetState.focused)) {
-            return const BorderSide(color: NyroColors.accentSoft, width: 1.5);
-          }
+          if (states.contains(WidgetState.focused)) return _focusSide;
           if (states.contains(WidgetState.disabled)) {
             return const BorderSide(color: NyroColors.borderSubtle);
           }
@@ -295,9 +298,7 @@ abstract final class NyroTheme {
           disabledForegroundColor: NyroColors.textMuted,
           minimumSize: const Size(48, 48),
           padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(NyroRadius.md),
-          ),
+          shape: _mdShape,
           textStyle: textTheme.labelLarge,
         ).copyWith(side: focusBorderSide),
       ),
@@ -307,9 +308,7 @@ abstract final class NyroTheme {
           disabledForegroundColor: NyroColors.textMuted,
           minimumSize: const Size(48, 48),
           padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(NyroRadius.md),
-          ),
+          shape: _mdShape,
           textStyle: textTheme.labelLarge,
         ).copyWith(side: outlinedButtonBorderSide),
       ),
@@ -318,9 +317,7 @@ abstract final class NyroTheme {
           foregroundColor: NyroColors.accentSoft,
           disabledForegroundColor: NyroColors.textMuted,
           minimumSize: const Size(48, 48),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(NyroRadius.md),
-          ),
+          shape: _mdShape,
           textStyle: textTheme.labelLarge,
         ).copyWith(side: focusBorderSide),
       ),
@@ -344,9 +341,7 @@ abstract final class NyroTheme {
           fontWeight: FontWeight.w600,
         ),
         side: WidgetStateBorderSide.resolveWith((states) {
-          if (states.contains(WidgetState.focused)) {
-            return const BorderSide(color: NyroColors.accentSoft, width: 1.5);
-          }
+          if (states.contains(WidgetState.focused)) return _focusSide;
           if (states.contains(WidgetState.selected)) {
             return const BorderSide(color: NyroColors.accent, width: 1.4);
           }

@@ -64,7 +64,7 @@ class _AddToPlaylistSheetBody extends ConsumerWidget {
                         context: context,
                         ref: ref,
                       );
-                      if (created == null) return;
+                      if (created == null || !context.mounted) return;
                       final added = await ref
                           .read(playlistCommandsProvider)
                           .addTracks(created.id, trackIds);
@@ -102,11 +102,12 @@ class _AddToPlaylistSheetBody extends ConsumerWidget {
                     itemBuilder: (context, index) {
                       final item = playlists[index];
                       return ListTile(
+                        key: ValueKey(item.playlist.id),
                         leading: ArtworkThumbnail(
                           contentUri: item.coverContentUri,
                           albumId: item.coverAlbumId,
                           size: 44,
-                          borderRadius: NyroRadius.sm,
+                          borderRadius: context.nyro.radiusSm,
                         ),
                         title: Text(
                           item.playlist.name,

@@ -68,7 +68,7 @@ class PlaylistRepository {
     return _dao.addTracksToPlaylist(playlistId: playlistId, trackIds: trackIds);
   }
 
-  Future<void> removeTracksFromPlaylist(String playlistId, List<int> trackIds) {
+  Future<int> removeTracksFromPlaylist(String playlistId, List<int> trackIds) {
     return _dao.removeTracksFromPlaylist(
       playlistId: playlistId,
       trackIds: trackIds,

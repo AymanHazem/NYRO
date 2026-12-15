@@ -102,7 +102,7 @@ class LibraryRepository {
         }
       }
       return result;
-    } catch (_) {
+    } on FormatException {
       return {};
     }
   }

@@ -12,13 +12,10 @@ import 'providers.dart';
 
 const Set<String> nyroRtlLanguageCodes = {'ar', 'he', 'fa', 'ur'};
 
-const List<Locale> nyroSupportedLocales = [
-  Locale('en'),
-  Locale('ar'),
-  Locale('he'),
-  Locale('fa'),
-  Locale('ur'),
-];
+final List<Locale> nyroSupportedLocales = List<Locale>.unmodifiable([
+  const Locale('en'),
+  for (final code in nyroRtlLanguageCodes) Locale(code),
+]);
 
 class NyroApp extends ConsumerStatefulWidget {
   const NyroApp({super.key});
@@ -47,18 +44,20 @@ class _NyroAppState extends ConsumerState<NyroApp> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) {
-      _hasPersistedSinceResume = false;
-      unawaited(
-        ref.read(permissionControllerProvider.notifier).refreshStatus(),
-      );
-    } else if (state == AppLifecycleState.paused ||
-        state == AppLifecycleState.inactive ||
-        state == AppLifecycleState.detached) {
-      if (!_hasPersistedSinceResume) {
-        _hasPersistedSinceResume = true;
-        unawaited(ref.read(playbackHandlerProvider).persistNow());
-      }
+    switch (state) {
+      case AppLifecycleState.resumed:
+        _hasPersistedSinceResume = false;
+        unawaited(
+          ref.read(permissionControllerProvider.notifier).refreshStatus(),
+        );
+      case AppLifecycleState.paused ||
+          AppLifecycleState.inactive ||
+          AppLifecycleState.hidden ||
+          AppLifecycleState.detached:
+        if (!_hasPersistedSinceResume) {
+          _hasPersistedSinceResume = true;
+          unawaited(ref.read(playbackHandlerProvider).persistNow());
+        }
     }
   }
 
@@ -73,15 +72,6 @@ class _NyroAppState extends ConsumerState<NyroApp> with WidgetsBindingObserver {
       themeMode: ThemeMode.dark,
       localizationsDelegates: GlobalMaterialLocalizations.delegates,
       supportedLocales: nyroSupportedLocales,
-      localeResolutionCallback: (locale, supportedLocales) {
-        if (locale == null) return const Locale('en');
-        for (final supported in supportedLocales) {
-          if (supported.languageCode == locale.languageCode) {
-            return supported;
-          }
-        }
-        return const Locale('en');
-      },
       routerConfig: _router,
     );
   }

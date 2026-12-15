@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/errors/app_failure.dart';
+import '../../core/logging/app_logger.dart';
 import '../../core/utils/text_direction_utils.dart';
 
 /// Reusable single-field dialog handling bidi direction, validation, and
@@ -75,7 +76,8 @@ class _NyroTextInputDialogState<T> extends State<NyroTextInputDialog<T>> {
           _submitting = false;
         });
       }
-    } catch (_) {
+    } catch (e, st) {
+      AppLogger.error('NyroTextInputDialog', 'Submit failed', e, st);
       if (mounted) {
         setState(() {
           _errorText = widget.genericErrorText;
@@ -87,24 +89,34 @@ class _NyroTextInputDialogState<T> extends State<NyroTextInputDialog<T>> {
 
   @override
   Widget build(BuildContext context) {
+    final fallbackDirection = Directionality.of(context);
     return AlertDialog(
       title: Text(widget.title),
-      content: TextField(
-        controller: _controller,
-        autofocus: true,
-        textDirection: resolveTextDirection(
-          _controller.text,
-          fallback: Directionality.of(context),
-        ),
-        textCapitalization: widget.textCapitalization,
-        textInputAction: TextInputAction.done,
-        onChanged: (_) => setState(() {}),
-        onSubmitted: (_) => _submit(),
-        decoration: InputDecoration(
-          labelText: widget.labelText,
-          hintText: widget.hintText,
-          errorText: _errorText,
-        ),
+      content: ValueListenableBuilder<TextEditingValue>(
+        valueListenable: _controller,
+        builder: (context, value, _) {
+          return TextField(
+            controller: _controller,
+            autofocus: true,
+            textDirection: resolveTextDirection(
+              value.text,
+              fallback: fallbackDirection,
+            ),
+            textCapitalization: widget.textCapitalization,
+            textInputAction: TextInputAction.done,
+            onChanged: (_) {
+              if (_errorText != null) {
+                setState(() => _errorText = null);
+              }
+            },
+            onSubmitted: (_) => _submit(),
+            decoration: InputDecoration(
+              labelText: widget.labelText,
+              hintText: widget.hintText,
+              errorText: _errorText,
+            ),
+          );
+        },
       ),
       actions: [
         TextButton(

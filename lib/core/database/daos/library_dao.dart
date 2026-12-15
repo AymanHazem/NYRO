@@ -2,45 +2,14 @@ import 'package:drift/drift.dart';
 
 import '../../constants/app_constants.dart';
 import '../../errors/app_failure.dart';
+import '../../platform/media_store_channel.dart';
 import '../../utils/list_reorder.dart';
 import '../app_database.dart';
 import '../tables/tables.dart';
 
 part 'library_dao.g.dart';
 
-class UpsertTrackInput {
-  const UpsertTrackInput({
-    required this.volumeName,
-    required this.mediaStoreId,
-    required this.contentUri,
-    this.title,
-    this.artist,
-    this.album,
-    this.durationMs,
-    this.mimeType,
-    this.sizeBytes,
-    this.dateAddedSeconds,
-    this.dateModifiedSeconds,
-    this.albumId,
-    this.relativePath,
-  });
-
-  final String volumeName;
-  final int mediaStoreId;
-  final String contentUri;
-  final String? title;
-  final String? artist;
-  final String? album;
-  final int? durationMs;
-  final String? mimeType;
-  final int? sizeBytes;
-  final int? dateAddedSeconds;
-  final int? dateModifiedSeconds;
-  final int? albumId;
-  final String? relativePath;
-
-  String get identityKey => '$volumeName::$mediaStoreId';
-}
+typedef UpsertTrackInput = MediaStoreTrackDto;
 
 @DriftAccessor(
   tables: [
@@ -125,8 +94,8 @@ class LibraryDao extends DatabaseAccessor<AppDatabase> with _$LibraryDaoMixin {
     return (await query.getSingleOrNull()) != null;
   }
 
-  /// Watches tracks excluded from Library — either shorter than 2 minutes or
-  /// removed from Library by the user.
+  /// Watches tracks excluded from Library — either shorter than the auto-include
+  /// duration threshold or removed from Library by the user.
   Stream<List<TrackRow>> watchDurationFilteredTracks() {
     final query = select(tracks)
       ..where((_) => _isDurationExcludedFilter())
@@ -148,9 +117,11 @@ class LibraryDao extends DatabaseAccessor<AppDatabase> with _$LibraryDaoMixin {
         ),
       );
       if (included) {
-        final existingOrder = await (select(
-          libraryOrders,
-        )..where((o) => o.trackId.equals(trackId))).getSingleOrNull();
+        final existingOrder =
+            await (selectOnly(libraryOrders)
+                  ..addColumns([libraryOrders.trackId])
+                  ..where(libraryOrders.trackId.equals(trackId)))
+                .getSingleOrNull();
         if (existingOrder == null) {
           final nextPosition = await _nextLibraryOrderPosition();
           await into(libraryOrders).insert(
@@ -199,31 +170,19 @@ class LibraryDao extends DatabaseAccessor<AppDatabase> with _$LibraryDaoMixin {
 
     // Deduplicate intra-batch collisions on (volumeName, mediaStoreId) so
     // duplicate scanner rows never trigger a UNIQUE constraint violation.
-    final dedupedByKey = <String, UpsertTrackInput>{
-      for (final item in items) item.identityKey: item,
+    final dedupedByKey = <(String, int), UpsertTrackInput>{
+      for (final item in items) (item.volumeName, item.mediaStoreId): item,
     };
-    final uniqueItems = dedupedByKey.values.toList();
 
     return transaction(() async {
+      final existingByKey = await _fetchExistingTrackKeys(dedupedByKey.values);
       final seenTrackIds = <int>[];
       final existingSeenIds = <int>[];
       final existingUpdates = <(int, TracksCompanion)>[];
-      final newTrackCandidates = <_NewTrackCandidate>[];
+      final newItems = <UpsertTrackInput>[];
 
-      // Fetch existing rows matching this batch's mediaStoreIds in SQL-safe chunks.
-      final mediaIds = uniqueItems.map((e) => e.mediaStoreId).toSet().toList();
-      final existingByKey = <String, TrackRow>{};
-      for (final chunk in chunked(mediaIds, AppConstants.sqlInChunkSize)) {
-        final rows = await (select(
-          tracks,
-        )..where((t) => t.mediaStoreId.isIn(chunk))).get();
-        for (final row in rows) {
-          existingByKey['${row.volumeName}::${row.mediaStoreId}'] = row;
-        }
-      }
-
-      for (final item in uniqueItems) {
-        final existing = existingByKey[item.identityKey];
+      for (final item in dedupedByKey.values) {
+        final existing = existingByKey[(item.volumeName, item.mediaStoreId)];
         if (existing != null) {
           existingUpdates.add((
             existing.id,
@@ -248,34 +207,7 @@ class LibraryDao extends DatabaseAccessor<AppDatabase> with _$LibraryDaoMixin {
           seenTrackIds.add(existing.id);
           existingSeenIds.add(existing.id);
         } else {
-          final insertedId = await into(tracks).insert(
-            TracksCompanion.insert(
-              volumeName: item.volumeName,
-              mediaStoreId: item.mediaStoreId,
-              contentUri: item.contentUri,
-              title: Value(item.title),
-              artist: Value(item.artist),
-              album: Value(item.album),
-              durationMs: Value(item.durationMs),
-              mimeType: Value(item.mimeType),
-              sizeBytes: Value(item.sizeBytes),
-              dateAddedSeconds: Value(item.dateAddedSeconds),
-              dateModifiedSeconds: Value(item.dateModifiedSeconds),
-              albumId: Value(item.albumId),
-              relativePath: Value(item.relativePath),
-              isAvailable: const Value(true),
-              createdAtMs: timestamp,
-              updatedAtMs: timestamp,
-            ),
-          );
-          seenTrackIds.add(insertedId);
-          newTrackCandidates.add(
-            _NewTrackCandidate(
-              id: insertedId,
-              title: (item.title ?? '').toLowerCase(),
-              artist: (item.artist ?? '').toLowerCase(),
-            ),
-          );
+          newItems.add(item);
         }
       }
 
@@ -287,11 +219,49 @@ class LibraryDao extends DatabaseAccessor<AppDatabase> with _$LibraryDaoMixin {
         });
       }
 
+      final newTrackCandidates = <({int id, String title, String artist})>[];
+      if (newItems.isNotEmpty) {
+        await batch((b) {
+          b.insertAll(tracks, [
+            for (final item in newItems)
+              TracksCompanion.insert(
+                volumeName: item.volumeName,
+                mediaStoreId: item.mediaStoreId,
+                contentUri: item.contentUri,
+                title: Value(item.title),
+                artist: Value(item.artist),
+                album: Value(item.album),
+                durationMs: Value(item.durationMs),
+                mimeType: Value(item.mimeType),
+                sizeBytes: Value(item.sizeBytes),
+                dateAddedSeconds: Value(item.dateAddedSeconds),
+                dateModifiedSeconds: Value(item.dateModifiedSeconds),
+                albumId: Value(item.albumId),
+                relativePath: Value(item.relativePath),
+                isAvailable: const Value(true),
+                createdAtMs: timestamp,
+                updatedAtMs: timestamp,
+              ),
+          ]);
+        });
+
+        final insertedByKey = await _fetchExistingTrackKeys(newItems);
+        for (final item in newItems) {
+          final inserted = insertedByKey[(item.volumeName, item.mediaStoreId)];
+          if (inserted == null) continue;
+          seenTrackIds.add(inserted.id);
+          newTrackCandidates.add((
+            id: inserted.id,
+            title: (item.title ?? '').toLowerCase(),
+            artist: (item.artist ?? '').toLowerCase(),
+          ));
+        }
+      }
+
       // Build the combined list of track IDs that need new library_order rows:
       // deterministically sorted new tracks first, plus any self-healed existing rows.
       final orderIdsToInsert = <int>[];
       if (newTrackCandidates.isNotEmpty) {
-        // Deterministic initial/append order: title ASC, artist ASC, id ASC.
         newTrackCandidates.sort((a, b) {
           final titleCmp = a.title.compareTo(b.title);
           if (titleCmp != 0) return titleCmp;
@@ -310,11 +280,14 @@ class LibraryDao extends DatabaseAccessor<AppDatabase> with _$LibraryDaoMixin {
           existingSeenIds,
           AppConstants.sqlInChunkSize,
         )) {
-          final existingOrders = await (select(
-            libraryOrders,
-          )..where((o) => o.trackId.isIn(chunk))).get();
+          final existingOrders =
+              await (selectOnly(libraryOrders)
+                    ..addColumns([libraryOrders.trackId])
+                    ..where(libraryOrders.trackId.isIn(chunk)))
+                  .get();
           for (final row in existingOrders) {
-            orderedIds.add(row.trackId);
+            final id = row.read(libraryOrders.trackId);
+            if (id != null) orderedIds.add(id);
           }
         }
         for (final id in existingSeenIds) {
@@ -344,6 +317,49 @@ class LibraryDao extends DatabaseAccessor<AppDatabase> with _$LibraryDaoMixin {
     });
   }
 
+  /// Queries `(id, hasCustomTitle)` keyed by `(volumeName, mediaStoreId)` using
+  /// the `UNIQUE(volume_name, media_store_id)` index.
+  Future<Map<(String, int), ({int id, bool hasCustomTitle})>>
+  _fetchExistingTrackKeys(Iterable<UpsertTrackInput> items) async {
+    final idsByVolume = <String, Set<int>>{};
+    for (final item in items) {
+      idsByVolume
+          .putIfAbsent(item.volumeName, () => <int>{})
+          .add(item.mediaStoreId);
+    }
+
+    final result = <(String, int), ({int id, bool hasCustomTitle})>{};
+    for (final entry in idsByVolume.entries) {
+      final volume = entry.key;
+      final mediaIds = entry.value.toList();
+      for (final chunk in chunked(mediaIds, AppConstants.sqlInChunkSize)) {
+        final rows =
+            await (selectOnly(tracks)
+                  ..addColumns([
+                    tracks.id,
+                    tracks.mediaStoreId,
+                    tracks.hasCustomTitle,
+                  ])
+                  ..where(
+                    tracks.volumeName.equals(volume) &
+                        tracks.mediaStoreId.isIn(chunk),
+                  ))
+                .get();
+        for (final row in rows) {
+          final id = row.read(tracks.id);
+          final mediaStoreId = row.read(tracks.mediaStoreId);
+          if (id != null && mediaStoreId != null) {
+            result[(volume, mediaStoreId)] = (
+              id: id,
+              hasCustomTitle: row.read(tracks.hasCustomTitle) ?? false,
+            );
+          }
+        }
+      }
+    }
+    return result;
+  }
+
   /// Marks formerly available tracks not observed in a completed full scan as unavailable.
   ///
   /// Must ONLY be called after all volumes and pages finished without error.
@@ -353,13 +369,18 @@ class LibraryDao extends DatabaseAccessor<AppDatabase> with _$LibraryDaoMixin {
   }) async {
     final timestamp = nowMs ?? DateTime.now().millisecondsSinceEpoch;
     return transaction(() async {
-      final availableRows = await (select(
-        tracks,
-      )..where((t) => t.isAvailable.equals(true))).get();
-      final missingIds = [
-        for (final row in availableRows)
-          if (!observedTrackIds.contains(row.id)) row.id,
-      ];
+      final availableRows =
+          await (selectOnly(tracks)
+                ..addColumns([tracks.id])
+                ..where(tracks.isAvailable.equals(true)))
+              .get();
+      final missingIds = <int>[];
+      for (final row in availableRows) {
+        final id = row.read(tracks.id);
+        if (id != null && !observedTrackIds.contains(id)) {
+          missingIds.add(id);
+        }
+      }
 
       var updatedCount = 0;
       for (final chunk in chunked(missingIds, AppConstants.sqlInChunkSize)) {
@@ -450,10 +471,14 @@ class LibraryDao extends DatabaseAccessor<AppDatabase> with _$LibraryDaoMixin {
         fullIds[visibleSlots[i]] = reordered[i];
       }
 
+      final updates = <(int, int)>[
+        for (var pos = 0; pos < fullIds.length; pos++)
+          if (currentPositions[fullIds[pos]] != pos) (fullIds[pos], pos),
+      ];
+      if (updates.isEmpty) return;
+
       await batch((b) {
-        for (var pos = 0; pos < fullIds.length; pos++) {
-          final trackId = fullIds[pos];
-          if (currentPositions[trackId] == pos) continue;
+        for (final (trackId, pos) in updates) {
           b.update(
             libraryOrders,
             LibraryOrdersCompanion(position: Value(pos)),
@@ -476,14 +501,15 @@ class LibraryDao extends DatabaseAccessor<AppDatabase> with _$LibraryDaoMixin {
       throw const ValidationFailure('Song name cannot be empty.');
     }
     final timestamp = nowMs ?? DateTime.now().millisecondsSinceEpoch;
-    await (update(tracks)..where((t) => t.id.equals(trackId))).write(
-      TracksCompanion(
-        title: Value(trimmed),
-        hasCustomTitle: const Value(true),
-        updatedAtMs: Value(timestamp),
-      ),
-    );
-    return getTrackById(trackId);
+    final updated = await (update(tracks)..where((t) => t.id.equals(trackId)))
+        .writeReturning(
+          TracksCompanion(
+            title: Value(trimmed),
+            hasCustomTitle: const Value(true),
+            updatedAtMs: Value(timestamp),
+          ),
+        );
+    return updated.isEmpty ? null : updated.first;
   }
 
   /// Hides a track from NYRO's main library while keeping it in any playlists
@@ -532,11 +558,14 @@ class LibraryDao extends DatabaseAccessor<AppDatabase> with _$LibraryDaoMixin {
   Future<void> deleteTrackPermanently(int trackId, {int? nowMs}) async {
     final timestamp = nowMs ?? DateTime.now().millisecondsSinceEpoch;
     await transaction(() async {
-      final affectedMemberships = await (select(
-        playlistTracks,
-      )..where((pt) => pt.trackId.equals(trackId))).get();
+      final affectedMemberships =
+          await (selectOnly(playlistTracks)
+                ..addColumns([playlistTracks.playlistId])
+                ..where(playlistTracks.trackId.equals(trackId)))
+              .get();
       final affectedPlaylistIds = {
-        for (final row in affectedMemberships) row.playlistId,
+        for (final row in affectedMemberships)
+          ?row.read(playlistTracks.playlistId),
       };
 
       await (update(
@@ -571,16 +600,4 @@ class LibraryDao extends DatabaseAccessor<AppDatabase> with _$LibraryDaoMixin {
         .replaceAll('%', '\\%')
         .replaceAll('_', '\\_');
   }
-}
-
-class _NewTrackCandidate {
-  const _NewTrackCandidate({
-    required this.id,
-    required this.title,
-    required this.artist,
-  });
-
-  final int id;
-  final String title;
-  final String artist;
 }

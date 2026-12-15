@@ -3,111 +3,101 @@ package dev.nyro.musicplayer
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
-import android.database.ContentObserver
-import android.net.Uri
-import android.os.Handler
-import android.os.Looper
-import android.provider.MediaStore
 import androidx.activity.ComponentActivity
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.core.app.NotificationManagerCompat
 import io.flutter.embedding.engine.plugins.FlutterPlugin
 import io.flutter.embedding.engine.plugins.activity.ActivityAware
 import io.flutter.embedding.engine.plugins.activity.ActivityPluginBinding
 import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
-import java.util.concurrent.ExecutorService
-import java.util.concurrent.Executors
 
 class NyroMediaPlugin :
     FlutterPlugin,
     ActivityAware,
-    MethodChannel.MethodCallHandler,
-    EventChannel.StreamHandler {
+    MethodChannel.MethodCallHandler {
 
     companion object {
         const val METHOD_CHANNEL_NAME = "dev.nyro.musicplayer/media_store"
         const val EVENT_CHANNEL_NAME = "dev.nyro.musicplayer/media_store_events"
-        private const val PREFS_NAME = "nyro_permissions"
-        private const val KEY_MIGRATED_PLAYBACK_CHANNEL_V2 = "migrated_playback_channel_v2"
-        private const val LEGACY_PLAYBACK_CHANNEL_ID = "dev.nyro.musicplayer.channel.playback"
     }
 
-    private lateinit var appContext: Context
-    private val mainHandler = Handler(Looper.getMainLooper())
-    private var workerExecutor: ExecutorService? = null
-    private var artworkExecutor: ExecutorService? = null
+    private class EngineScope(
+        val appContext: Context,
+        val dispatcher: PluginDispatcher,
+        val permissions: AudioPermissionHandler,
+        val query: MediaStoreQuery,
+        val artwork: MediaArtworkLoader,
+        val actions: TrackActionsHandler,
+        val changeObserver: MediaStoreChangeObserver,
+        val methodChannel: MethodChannel,
+        val eventChannel: EventChannel,
+    ) {
+        fun dispose() {
+            changeObserver.dispose()
+            methodChannel.setMethodCallHandler(null)
+            eventChannel.setStreamHandler(null)
+            dispatcher.shutdown()
+        }
+    }
 
-    private var methodChannel: MethodChannel? = null
-    private var eventChannel: EventChannel? = null
-    private var eventSink: EventChannel.EventSink? = null
-    private var contentObserver: ContentObserver? = null
+    private class ActivityBindings(
+        val activity: Activity,
+        val audioPermissionsLauncher: ActivityResultLauncher<Array<String>>?,
+        val writeStorageLauncher: ActivityResultLauncher<Array<String>>?,
+        val intentSenderLauncher: ActivityResultLauncher<IntentSenderRequest>?,
+        val writeSettingsLauncher: ActivityResultLauncher<Intent>?,
+    ) {
+        fun unregister() {
+            audioPermissionsLauncher?.unregister()
+            writeStorageLauncher?.unregister()
+            intentSenderLauncher?.unregister()
+            writeSettingsLauncher?.unregister()
+        }
+    }
 
-    private var permissionHandler: AudioPermissionHandler? = null
-    private var mediaStoreQuery: MediaStoreQuery? = null
-    private var mediaArtworkLoader: MediaArtworkLoader? = null
-    private var trackActionsHandler: TrackActionsHandler? = null
-
-    private var activity: Activity? = null
-    private var audioPermissionsLauncher: ActivityResultLauncher<Array<String>>? = null
-    private var writeStorageLauncher: ActivityResultLauncher<Array<String>>? = null
-    private var intentSenderLauncher: ActivityResultLauncher<IntentSenderRequest>? = null
-    private var writeSettingsLauncher: ActivityResultLauncher<Intent>? = null
-
-    @Volatile
-    private var disposed = false
+    private var engineScope: EngineScope? = null
+    private var activityBindings: ActivityBindings? = null
 
     override fun onAttachedToEngine(binding: FlutterPlugin.FlutterPluginBinding) {
-        disposed = false
-        appContext = binding.applicationContext
-        migrateLegacyPlaybackChannelOnce()
-
-        val executor = Executors.newSingleThreadExecutor()
-        workerExecutor = executor
-        artworkExecutor = Executors.newSingleThreadExecutor()
-
+        val appContext = binding.applicationContext
+        val dispatcher = PluginDispatcher()
         val permissions = AudioPermissionHandler(appContext)
-        permissionHandler = permissions
-        mediaStoreQuery = MediaStoreQuery(appContext)
-        mediaArtworkLoader = MediaArtworkLoader(appContext)
-        trackActionsHandler = TrackActionsHandler(
+        val query = MediaStoreQuery(appContext)
+        val artwork = MediaArtworkLoader(appContext)
+        val actions = TrackActionsHandler(
             appContext = appContext,
-            activityProvider = { activeActivity() },
-            mainHandler = mainHandler,
-            workerExecutor = executor,
-            isDisposed = { disposed },
+            activityProvider = ::activeActivity,
+            dispatcher = dispatcher,
         )
+        val changeObserver = MediaStoreChangeObserver(appContext, dispatcher.mainHandler())
 
-        methodChannel = MethodChannel(binding.binaryMessenger, METHOD_CHANNEL_NAME).also {
+        val methodChannel = MethodChannel(binding.binaryMessenger, METHOD_CHANNEL_NAME).also {
             it.setMethodCallHandler(this)
         }
-        eventChannel = EventChannel(binding.binaryMessenger, EVENT_CHANNEL_NAME).also {
-            it.setStreamHandler(this)
+        val eventChannel = EventChannel(binding.binaryMessenger, EVENT_CHANNEL_NAME).also {
+            it.setStreamHandler(changeObserver)
         }
+
+        engineScope = EngineScope(
+            appContext = appContext,
+            dispatcher = dispatcher,
+            permissions = permissions,
+            query = query,
+            artwork = artwork,
+            actions = actions,
+            changeObserver = changeObserver,
+            methodChannel = methodChannel,
+            eventChannel = eventChannel,
+        )
     }
 
     override fun onDetachedFromEngine(binding: FlutterPlugin.FlutterPluginBinding) {
-        disposed = true
         detachActivity()
-        unregisterObserver()
-        eventSink = null
-        methodChannel?.setMethodCallHandler(null)
-        methodChannel = null
-        eventChannel?.setStreamHandler(null)
-        eventChannel = null
-        permissionHandler?.dispose()
-        permissionHandler = null
-        trackActionsHandler?.dispose()
-        trackActionsHandler = null
-        mediaStoreQuery = null
-        mediaArtworkLoader = null
-        workerExecutor?.shutdown()
-        workerExecutor = null
-        artworkExecutor?.shutdown()
-        artworkExecutor = null
+        engineScope?.dispose()
+        engineScope = null
     }
 
     override fun onAttachedToActivity(binding: ActivityPluginBinding) {
@@ -128,39 +118,49 @@ class NyroMediaPlugin :
 
     private fun attachActivity(hostActivity: Activity) {
         detachActivity()
-        activity = hostActivity
+        val componentActivity = hostActivity as? ComponentActivity
+        if (componentActivity == null) {
+            activityBindings = ActivityBindings(hostActivity, null, null, null, null)
+            return
+        }
 
-        val componentActivity = hostActivity as? ComponentActivity ?: return
         val registry = componentActivity.activityResultRegistry
-
         // Keyed ActivityResultRegistry registration works after Activity STARTED (e.g. FlutterFragment attach).
-        audioPermissionsLauncher = registry.register(
+        val audioLauncher = registry.register(
             "nyro.audio_permissions",
             ActivityResultContracts.RequestMultiplePermissions(),
         ) { grants ->
-            permissionHandler?.onPermissionsResult(activeActivity(), grants)
+            engineScope?.permissions?.onPermissionsResult(activeActivity(), grants)
         }
-        writeStorageLauncher = registry.register(
+        val writeStorageLauncher = registry.register(
             "nyro.write_storage",
             ActivityResultContracts.RequestMultiplePermissions(),
         ) { grants ->
-            trackActionsHandler?.onWriteStoragePermissionResult(grants)
+            engineScope?.actions?.onWriteStoragePermissionResult(grants)
         }
-        intentSenderLauncher = registry.register(
+        val intentSenderLauncher = registry.register(
             "nyro.intent_sender",
             ActivityResultContracts.StartIntentSenderForResult(),
         ) { result ->
-            trackActionsHandler?.onIntentSenderResult(result.resultCode)
+            engineScope?.actions?.onIntentSenderResult(result.resultCode)
         }
-        writeSettingsLauncher = registry.register(
+        val writeSettingsLauncher = registry.register(
             "nyro.write_settings",
             ActivityResultContracts.StartActivityForResult(),
         ) {
-            trackActionsHandler?.onWriteSettingsResult()
+            engineScope?.actions?.onWriteSettingsResult()
         }
 
-        permissionHandler?.attachLauncher(audioPermissionsLauncher)
-        trackActionsHandler?.attachLaunchers(
+        activityBindings = ActivityBindings(
+            activity = hostActivity,
+            audioPermissionsLauncher = audioLauncher,
+            writeStorageLauncher = writeStorageLauncher,
+            intentSenderLauncher = intentSenderLauncher,
+            writeSettingsLauncher = writeSettingsLauncher,
+        )
+
+        engineScope?.permissions?.attachLauncher(audioLauncher)
+        engineScope?.actions?.attachLaunchers(
             writeStorageLauncher = writeStorageLauncher,
             intentSenderLauncher = intentSenderLauncher,
             writeSettingsLauncher = writeSettingsLauncher,
@@ -168,46 +168,31 @@ class NyroMediaPlugin :
     }
 
     private fun detachActivity() {
-        audioPermissionsLauncher?.unregister()
-        audioPermissionsLauncher = null
-        writeStorageLauncher?.unregister()
-        writeStorageLauncher = null
-        intentSenderLauncher?.unregister()
-        intentSenderLauncher = null
-        writeSettingsLauncher?.unregister()
-        writeSettingsLauncher = null
-        activity = null
-        permissionHandler?.detachActivity()
-        trackActionsHandler?.detachActivity()
+        activityBindings?.unregister()
+        activityBindings = null
+        engineScope?.permissions?.detachActivity()
+        engineScope?.actions?.detachActivity()
     }
 
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
-        if (disposed) {
-            result.error("BRIDGE_DISPOSED", "MediaStore bridge has been disposed.", null)
-            return
-        }
-
-        val permissions = permissionHandler
-        val query = mediaStoreQuery
-        val artwork = mediaArtworkLoader
-        val actions = trackActionsHandler
-        if (permissions == null || query == null || artwork == null || actions == null) {
+        val scope = engineScope
+        if (scope == null) {
             result.error("BRIDGE_DISPOSED", "MediaStore bridge is not initialized.", null)
             return
         }
 
         when (call.method) {
             "getAudioPermissionStatus" -> {
-                result.success(permissions.getStatus(activeActivity()))
+                result.success(scope.permissions.getStatus(activeActivity()))
             }
 
             "requestAudioPermission" -> {
-                permissions.requestPermission(activeActivity(), result)
+                scope.permissions.requestPermission(activeActivity(), result)
             }
 
             "requestNotificationPermission" -> {
                 val onlyIfNotAskedBefore = call.argument<Boolean>("onlyIfNotAskedBefore") ?: true
-                permissions.requestNotificationPermission(
+                scope.permissions.requestNotificationPermission(
                     activity = activeActivity(),
                     onlyIfNotAskedBefore = onlyIfNotAskedBefore,
                     result = result,
@@ -215,19 +200,25 @@ class NyroMediaPlugin :
             }
 
             "openAppSettings" -> {
-                result.success(permissions.openAppSettings())
+                result.success(scope.permissions.openAppSettings())
             }
 
             "openExternalUrl" -> {
-                result.success(openExternalUrl(call.argument<String>("url")))
+                result.success(
+                    ExternalIntentHelper.openExternalUrl(
+                        appContext = scope.appContext,
+                        activity = activeActivity(),
+                        urlString = call.argument<String>("url"),
+                    ),
+                )
             }
 
             "getExternalAudioVolumes" -> {
-                runQueryAsync(result) { query.getExternalAudioVolumes() }
+                scope.dispatcher.runQueryAsync(result) { scope.query.getExternalAudioVolumes() }
             }
 
             "getMediaStoreChangeToken" -> {
-                runNullableAsync(result) { query.getMediaStoreChangeToken() }
+                scope.dispatcher.runNullableAsync(result) { scope.query.getMediaStoreChangeToken() }
             }
 
             "getAudioTracksPage" -> {
@@ -236,8 +227,8 @@ class NyroMediaPlugin :
                 val afterId = call.argument<Number>("afterId")?.toLong() ?: 0L
                 val limit = call.argument<Number>("limit")?.toInt() ?: 300
 
-                runQueryAsync(result) {
-                    query.getAudioTracksPage(
+                scope.dispatcher.runQueryAsync(result) {
+                    scope.query.getAudioTracksPage(
                         volumeName = volumeName,
                         afterId = afterId,
                         requestedLimit = limit,
@@ -246,44 +237,22 @@ class NyroMediaPlugin :
             }
 
             "loadAlbumArt" -> {
-                val contentUri = call.argument<String>("contentUri")
-                if (contentUri.isNullOrBlank()) {
-                    result.success(null)
-                    return
-                }
-                val albumId = call.argument<Number>("albumId")?.toLong()
-                val size = call.argument<Number>("size")?.toInt() ?: 256
-
-                runNullableAsync(result, executor = artworkExecutor) {
-                    artwork.loadAlbumArtBytes(
-                        contentUriString = contentUri,
-                        albumId = albumId,
-                        sizePx = size,
-                    )
+                dispatchArtworkCall(scope, call, result, defaultSize = 256) { uri, size ->
+                    scope.artwork.loadAlbumArtBytes(contentUriString = uri, sizePx = size)
                 }
             }
 
             "resolveMediaArtworkFile" -> {
-                val contentUri = call.argument<String>("contentUri")
-                if (contentUri.isNullOrBlank()) {
-                    result.success(null)
-                    return
-                }
-                val albumId = call.argument<Number>("albumId")?.toLong()
-                val size = call.argument<Number>("size")?.toInt() ?: 512
-
-                runNullableAsync(result, executor = artworkExecutor) {
-                    artwork.resolveMediaArtworkFile(
-                        contentUriString = contentUri,
-                        albumId = albumId,
-                        sizePx = size,
-                    )
+                dispatchArtworkCall(scope, call, result, defaultSize = 512) { uri, size ->
+                    scope.artwork.resolveMediaArtworkFile(contentUriString = uri, sizePx = size)
                 }
             }
 
             "shareAudioTrack" -> {
                 val contentUri = call.requireContentUri(result) ?: return
-                actions.shareAudioTrack(
+                ExternalIntentHelper.shareAudioTrack(
+                    appContext = scope.appContext,
+                    activity = activeActivity(),
                     contentUriString = contentUri,
                     title = call.argument<String>("title"),
                     mimeType = call.argument<String>("mimeType"),
@@ -293,94 +262,38 @@ class NyroMediaPlugin :
 
             "setAsRingtone" -> {
                 val contentUri = call.requireContentUri(result) ?: return
-                actions.setAsRingtone(
-                    contentUriString = contentUri,
-                    result = result,
-                )
+                scope.actions.setAsRingtone(contentUriString = contentUri, result = result)
             }
 
             "deleteTrackFromDevice" -> {
                 val contentUri = call.requireContentUri(result) ?: return
-                actions.deleteTrackFromDevice(
-                    contentUriString = contentUri,
-                    result = result,
-                )
+                scope.actions.deleteTrackFromDevice(contentUriString = contentUri, result = result)
             }
 
             else -> result.notImplemented()
         }
     }
 
-    override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
-        eventSink = events
-        unregisterObserver()
-
-        val observer = object : ContentObserver(mainHandler) {
-            override fun onChange(selfChange: Boolean, uri: Uri?) {
-                eventSink?.success(
-                    hashMapOf(
-                        "event" to "mediaStoreChanged",
-                        "uri" to uri?.toString(),
-                        "timestampMs" to System.currentTimeMillis(),
-                    ),
-                )
-            }
+    private fun dispatchArtworkCall(
+        scope: EngineScope,
+        call: MethodCall,
+        result: MethodChannel.Result,
+        defaultSize: Int,
+        loader: (contentUri: String, sizePx: Int) -> Any?,
+    ) {
+        val contentUri = call.argument<String>("contentUri")
+        if (contentUri.isNullOrBlank()) {
+            result.success(null)
+            return
         }
-        contentObserver = observer
-        try {
-            appContext.contentResolver.registerContentObserver(
-                MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
-                true,
-                observer,
-            )
-        } catch (_: Exception) {
-            // Observer registration may fail if MediaStore is unavailable on a custom ROM.
+        val size = call.argument<Number>("size")?.toInt() ?: defaultSize
+        scope.dispatcher.runNullableAsync(result, useArtworkExecutor = true) {
+            loader(contentUri, size)
         }
-    }
-
-    override fun onCancel(arguments: Any?) {
-        unregisterObserver()
-        eventSink = null
-    }
-
-    private fun migrateLegacyPlaybackChannelOnce() {
-        val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        if (prefs.getBoolean(KEY_MIGRATED_PLAYBACK_CHANNEL_V2, false)) return
-        try {
-            NotificationManagerCompat.from(appContext)
-                .deleteNotificationChannel(LEGACY_PLAYBACK_CHANNEL_ID)
-        } catch (_: Exception) {
-        }
-        prefs.edit().putBoolean(KEY_MIGRATED_PLAYBACK_CHANNEL_V2, true).apply()
     }
 
     private fun activeActivity(): Activity? {
-        return activity?.takeIf { !it.isFinishing && !it.isDestroyed }
-    }
-
-    private fun openExternalUrl(urlString: String?): Boolean {
-        val trimmed = urlString?.trim()
-        if (trimmed.isNullOrEmpty()) return false
-        return try {
-            val uri = Uri.parse(trimmed)
-            val intent = when (uri.scheme?.lowercase()) {
-                "https", "http" -> Intent(Intent.ACTION_VIEW, uri).apply {
-                    addCategory(Intent.CATEGORY_BROWSABLE)
-                }
-                "mailto" -> Intent(Intent.ACTION_SENDTO, uri)
-                else -> return false
-            }
-            val currentActivity = activeActivity()
-            if (currentActivity != null) {
-                currentActivity.startActivity(intent)
-            } else {
-                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                appContext.startActivity(intent)
-            }
-            true
-        } catch (_: Exception) {
-            false
-        }
+        return activityBindings?.activity?.takeIf { !it.isFinishing && !it.isDestroyed }
     }
 
     private fun MethodCall.requireContentUri(result: MethodChannel.Result): String? {
@@ -390,65 +303,5 @@ class NyroMediaPlugin :
             return null
         }
         return contentUri
-    }
-
-    private inline fun runQueryAsync(
-        result: MethodChannel.Result,
-        crossinline block: () -> Any?,
-    ) {
-        val executor = workerExecutor ?: return
-        if (disposed || executor.isShutdown) return
-        try {
-            executor.execute {
-                if (disposed) return@execute
-                try {
-                    val value = block()
-                    postResult { result.success(value) }
-                } catch (e: SecurityException) {
-                    postResult { result.error("PERMISSION_DENIED", e.message, null) }
-                } catch (e: Exception) {
-                    postResult { result.error("MEDIA_STORE_ERROR", e.message, null) }
-                }
-            }
-        } catch (_: Exception) {
-        }
-    }
-
-    private inline fun runNullableAsync(
-        result: MethodChannel.Result,
-        executor: ExecutorService? = workerExecutor,
-        crossinline block: () -> Any?,
-    ) {
-        val target = executor ?: return
-        if (disposed || target.isShutdown) return
-        try {
-            target.execute {
-                if (disposed) return@execute
-                val value = try {
-                    block()
-                } catch (_: Exception) {
-                    null
-                }
-                postResult { result.success(value) }
-            }
-        } catch (_: Exception) {
-        }
-    }
-
-    private inline fun postResult(crossinline block: () -> Unit) {
-        if (disposed) return
-        mainHandler.post {
-            if (!disposed) block()
-        }
-    }
-
-    private fun unregisterObserver() {
-        contentObserver?.let {
-            try {
-                appContext.contentResolver.unregisterContentObserver(it)
-            } catch (_: Exception) {
-            }
-        }
-        contentObserver = null
     }
 }

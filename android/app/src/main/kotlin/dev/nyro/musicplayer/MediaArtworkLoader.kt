@@ -20,13 +20,10 @@ class MediaArtworkLoader(private val context: Context) {
         private const val DEFAULT_COVER_FILENAME = "nyro_default_cover_v2.png"
         private const val MAX_CACHE_FILES = 60
         private const val PRUNE_TO_FILES = 45
+        private val HEX_CHARS = "0123456789abcdef".toCharArray()
     }
 
-    fun loadAlbumArtBytes(
-        contentUriString: String,
-        @Suppress("UNUSED_PARAMETER") albumId: Long?,
-        sizePx: Int,
-    ): ByteArray? {
+    fun loadAlbumArtBytes(contentUriString: String, sizePx: Int): ByteArray? {
         val targetSize = sizePx.coerceIn(64, 512)
         val bitmap = loadAlbumArtBitmap(contentUriString, targetSize) ?: return null
         return try {
@@ -36,20 +33,15 @@ class MediaArtworkLoader(private val context: Context) {
         }
     }
 
-    fun resolveMediaArtworkFile(
-        contentUriString: String,
-        @Suppress("UNUSED_PARAMETER") albumId: Long?,
-        sizePx: Int = 512,
-    ): String? {
+    fun resolveMediaArtworkFile(contentUriString: String, sizePx: Int = 512): String? {
         return try {
             val targetSize = sizePx.coerceIn(64, 512)
-            val cacheDir = File(context.cacheDir, ART_CACHE_DIR).apply {
-                if (!exists()) mkdirs()
-            }
+            val cacheDir = File(context.cacheDir, ART_CACHE_DIR).apply { mkdirs() }
             // Key by contentUri so untagged tracks sharing a folder-level albumId never collide.
             val key = "uri_sq_${targetSize}_${uriHashPrefix(contentUriString)}"
             val trackArtFile = File(cacheDir, "$key.jpg")
             if (trackArtFile.exists() && trackArtFile.length() > 0L) {
+                trackArtFile.setLastModified(System.currentTimeMillis())
                 return trackArtFile.absolutePath
             }
 
@@ -61,7 +53,7 @@ class MediaArtworkLoader(private val context: Context) {
                     bitmap.recycle()
                 }
                 if (squareBytes != null && squareBytes.isNotEmpty()) {
-                    writeFileAtomically(trackArtFile) { it.write(squareBytes) }
+                    writeFileAtomically(cacheDir, trackArtFile) { it.write(squareBytes) }
                     pruneArtworkCache(cacheDir)
                     return trackArtFile.absolutePath
                 }
@@ -74,19 +66,11 @@ class MediaArtworkLoader(private val context: Context) {
         }
     }
 
-    private fun loadAlbumArtBitmap(
-        contentUriString: String,
-        targetSize: Int,
-    ): Bitmap? {
+    private fun loadAlbumArtBitmap(contentUriString: String, targetSize: Int): Bitmap? {
         val uri = Uri.parse(contentUriString)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             try {
-                val thumbnail = context.contentResolver.loadThumbnail(
-                    uri,
-                    Size(targetSize, targetSize),
-                    null,
-                )
-                if (thumbnail != null) return thumbnail
+                return context.contentResolver.loadThumbnail(uri, Size(targetSize, targetSize), null)
             } catch (_: Exception) {
                 // Fall through to MediaMetadataRetriever when loadThumbnail fails on OEM ROMs.
             }
@@ -110,10 +94,7 @@ class MediaArtworkLoader(private val context: Context) {
         } catch (_: Exception) {
             null
         } finally {
-            try {
-                retriever.release()
-            } catch (_: Exception) {
-            }
+            runCatching { retriever.release() }
         }
     }
 
@@ -123,7 +104,7 @@ class MediaArtworkLoader(private val context: Context) {
             return fallback
         }
 
-        writeFileAtomically(fallback) { out ->
+        writeFileAtomically(cacheDir, fallback) { out ->
             context.resources.openRawResource(R.raw.default_track_artwork).use { input ->
                 input.copyTo(out)
             }
@@ -134,23 +115,25 @@ class MediaArtworkLoader(private val context: Context) {
     private fun cropScaleSquareJpeg(source: Bitmap, targetSize: Int): ByteArray? {
         val side = minOf(source.width, source.height)
         if (side <= 0) return null
-        val x = (source.width - side) / 2
-        val y = (source.height - side) / 2
-        val cropped = if (source.width == source.height) {
-            source
-        } else {
-            Bitmap.createBitmap(source, x, y, side, side)
-        }
-        val scaled = if (side > targetSize) {
-            Bitmap.createScaledBitmap(cropped, targetSize, targetSize, true)
-        } else {
-            cropped
-        }
+        var cropped: Bitmap? = null
+        var scaled: Bitmap? = null
         return try {
+            val x = (source.width - side) / 2
+            val y = (source.height - side) / 2
+            cropped = if (source.width == source.height) {
+                source
+            } else {
+                Bitmap.createBitmap(source, x, y, side, side)
+            }
+            scaled = if (side > targetSize) {
+                Bitmap.createScaledBitmap(cropped, targetSize, targetSize, true)
+            } else {
+                cropped
+            }
             compressJpeg(scaled, quality = 88)
         } finally {
-            if (scaled !== cropped) scaled.recycle()
-            if (cropped !== source) cropped.recycle()
+            if (scaled != null && scaled !== cropped) scaled.recycle()
+            if (cropped != null && cropped !== source) cropped.recycle()
         }
     }
 
@@ -160,15 +143,15 @@ class MediaArtworkLoader(private val context: Context) {
         return stream.toByteArray()
     }
 
-    private inline fun writeFileAtomically(target: File, write: (FileOutputStream) -> Unit) {
-        val temp = File(target.parentFile, "${target.name}.tmp")
+    private inline fun writeFileAtomically(
+        cacheDir: File,
+        target: File,
+        write: (FileOutputStream) -> Unit,
+    ) {
+        val temp = File.createTempFile("art_", ".tmp", cacheDir)
         try {
-            FileOutputStream(temp).use { out ->
-                write(out)
-                out.fd.sync()
-            }
+            FileOutputStream(temp).use(write)
             if (!temp.renameTo(target)) {
-                temp.copyTo(target, overwrite = true)
                 temp.delete()
             }
         } catch (e: Exception) {
@@ -192,11 +175,13 @@ class MediaArtworkLoader(private val context: Context) {
 
     private fun uriHashPrefix(uri: String): String {
         val digest = MessageDigest.getInstance("SHA-256").digest(uri.toByteArray())
-        return buildString(16) {
-            for (i in 0 until 8) {
-                append("%02x".format(digest[i]))
-            }
+        val chars = CharArray(16)
+        for (i in 0 until 8) {
+            val value = digest[i].toInt() and 0xFF
+            chars[i * 2] = HEX_CHARS[value ushr 4]
+            chars[i * 2 + 1] = HEX_CHARS[value and 0x0F]
         }
+        return String(chars)
     }
 
     private fun computeSampleSize(width: Int, height: Int, reqSize: Int): Int {

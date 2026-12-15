@@ -20,7 +20,7 @@ class TrackListSkeleton extends StatelessWidget {
           top: NyroSpacing.xs,
           bottom: NyroLayout.listBottomClearance,
         ),
-        itemExtent: NyroLayout.trackRowHeight,
+        itemExtent: NyroLayout.scaledTrackRowHeight(context),
         itemCount: itemCount,
         itemBuilder: (context, index) {
           final titleFactor = widths[index % widths.length];
@@ -144,13 +144,14 @@ class _SkeletonBox extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final border = borderColor;
     return Container(
       width: width,
       height: height,
       decoration: BoxDecoration(
         color: color,
         borderRadius: BorderRadius.circular(radius),
-        border: borderColor == null ? null : Border.all(color: borderColor!),
+        border: border == null ? null : Border.all(color: border),
       ),
     );
   }

@@ -72,24 +72,19 @@ class _NyroBottomDock extends StatelessWidget {
           ),
           child: SafeArea(
             top: false,
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(
-                minHeight: NyroLayout.navBarHeight,
-              ),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: NyroSpacing.sm),
-                child: Row(
-                  children: [
-                    for (var i = 0; i < _items.length; i++)
-                      Expanded(
-                        child: _NyroNavButton(
-                          data: _items[i],
-                          selected: selectedIndex == i,
-                          onTap: () => onSelect(i),
-                        ),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: NyroSpacing.sm),
+              child: Row(
+                children: [
+                  for (var i = 0; i < _items.length; i++)
+                    Expanded(
+                      child: _NyroNavButton(
+                        data: _items[i],
+                        selected: selectedIndex == i,
+                        onTap: () => onSelect(i),
                       ),
-                  ],
-                ),
+                    ),
+                ],
               ),
             ),
           ),
@@ -136,6 +131,7 @@ class _NyroNavButton extends StatelessWidget {
       selected: selected,
       button: true,
       label: data.label,
+      excludeSemantics: true,
       child: InkWell(
         onTap: onTap,
         borderRadius: BorderRadius.circular(tokens.radiusMd),

@@ -4,7 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/theme/nyro_tokens.dart';
 
-const double nyroOpenRingGapCenter = -math.pi * 0.24;
+const double _nyroOpenRingGapCenter = -math.pi * 0.24;
 
 /// Shared open-ring + accent-node painter used by [NyroEmblem] and [EmptyStateView].
 void paintNyroOpenRing({
@@ -21,29 +21,21 @@ void paintNyroOpenRing({
     ..color = ringColor
     ..style = PaintingStyle.stroke
     ..strokeWidth = strokeWidth
-    ..strokeCap = StrokeCap.round
-    ..isAntiAlias = true;
+    ..strokeCap = StrokeCap.round;
 
   canvas.drawArc(
     Rect.fromCircle(center: center, radius: radius),
-    nyroOpenRingGapCenter + gapSweep / 2,
+    _nyroOpenRingGapCenter + gapSweep / 2,
     math.pi * 2 - gapSweep,
     false,
     ringPaint,
   );
 
   final nodeOffset = Offset(
-    center.dx + radius * math.cos(nyroOpenRingGapCenter),
-    center.dy + radius * math.sin(nyroOpenRingGapCenter),
+    center.dx + radius * math.cos(_nyroOpenRingGapCenter),
+    center.dy + radius * math.sin(_nyroOpenRingGapCenter),
   );
-  canvas.drawCircle(
-    nodeOffset,
-    nodeRadius,
-    Paint()
-      ..color = nodeColor
-      ..style = PaintingStyle.fill
-      ..isAntiAlias = true,
-  );
+  canvas.drawCircle(nodeOffset, nodeRadius, Paint()..color = nodeColor);
 }
 
 class NyroEmblem extends StatelessWidget {

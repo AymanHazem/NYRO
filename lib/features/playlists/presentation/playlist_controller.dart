@@ -15,14 +15,18 @@ class PlaylistCommands {
     return _ref.read(playlistRepositoryProvider).createPlaylist(name);
   }
 
-  Future<void> renamePlaylist(String playlistId, String newName) {
-    return _ref
+  Future<void> renamePlaylist(String playlistId, String newName) async {
+    await _ref
         .read(playlistRepositoryProvider)
         .renamePlaylist(playlistId, newName);
+    await _ref
+        .read(playbackHandlerProvider)
+        .updateActivePlaylistName(playlistId, newName.trim());
   }
 
-  Future<void> deletePlaylist(String playlistId) {
-    return _ref.read(playlistRepositoryProvider).deletePlaylist(playlistId);
+  Future<void> deletePlaylist(String playlistId) async {
+    await _ref.read(playlistRepositoryProvider).deletePlaylist(playlistId);
+    await _ref.read(playbackHandlerProvider).handlePlaylistDeleted(playlistId);
   }
 
   Future<int> addTracks(String playlistId, List<int> trackIds) async {
@@ -35,11 +39,14 @@ class PlaylistCommands {
     return added;
   }
 
-  Future<void> removeTracks(String playlistId, List<int> trackIds) async {
-    await _ref
+  Future<int> removeTracks(String playlistId, List<int> trackIds) async {
+    final removed = await _ref
         .read(playlistRepositoryProvider)
         .removeTracksFromPlaylist(playlistId, trackIds);
-    await _reconcileActivePlaylistQueue(playlistId);
+    if (removed > 0) {
+      await _reconcileActivePlaylistQueue(playlistId);
+    }
+    return removed;
   }
 
   /// Persists ONLY this playlist's independent order and reconciles the active
@@ -88,17 +95,19 @@ class PlaylistCommands {
   }
 
   Future<void> _reconcileActivePlaylistQueue(String playlistId) async {
+    final handler = _ref.read(playbackHandlerProvider);
+    if (!handler.isActiveSource(PlaybackContextType.playlist, playlistId)) {
+      return;
+    }
     final updatedItems = await _ref
         .read(playlistRepositoryProvider)
         .getPlaylistTracks(playlistId);
     final tracks = <Track>[for (final item in updatedItems) item.track];
-    await _ref
-        .read(playbackHandlerProvider)
-        .reconcileActiveSource(
-          sourceType: PlaybackContextType.playlist,
-          sourceId: playlistId,
-          updatedTracks: tracks,
-        );
+    await handler.reconcileActiveSource(
+      sourceType: PlaybackContextType.playlist,
+      sourceId: playlistId,
+      updatedTracks: tracks,
+    );
   }
 }
 

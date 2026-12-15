@@ -11,16 +11,15 @@ import '../../../../shared/widgets/nyro_skeleton.dart';
 import '../../../library/domain/library_sort_mode.dart';
 import '../../../library/domain/track.dart';
 
-final _recentlyAddedLibraryTracksProvider = Provider<AsyncValue<List<Track>>>((
-  ref,
-) {
-  return ref
-      .watch(libraryTracksProvider)
-      .whenData(
-        (allTracks) =>
-            sortLibraryTracks(allTracks, LibrarySortMode.recentlyAdded),
-      );
-});
+final _recentlyAddedLibraryTracksProvider =
+    Provider.autoDispose<AsyncValue<List<Track>>>((ref) {
+      return ref
+          .watch(libraryTracksProvider)
+          .whenData(
+            (allTracks) =>
+                sortLibraryTracks(allTracks, LibrarySortMode.recentlyAdded),
+          );
+    });
 
 Future<List<int>?> showAddTracksPickerSheet({
   required BuildContext context,
@@ -168,8 +167,7 @@ class _AddTracksPickerSheetState extends ConsumerState<_AddTracksPickerSheet> {
                         track.id,
                       );
                       final selected = _selectedIds.contains(track.id);
-                      final hasDuration =
-                          track.durationMs != null && track.durationMs! > 0;
+                      final hasDuration = track.hasDuration;
 
                       final subtitleWidget = (!hasDuration && !alreadyIn)
                           ? null
@@ -201,6 +199,7 @@ class _AddTracksPickerSheetState extends ConsumerState<_AddTracksPickerSheet> {
                             );
 
                       return ListTile(
+                        key: ValueKey(track.id),
                         enabled: !alreadyIn,
                         leading: Checkbox(
                           value: alreadyIn || selected,

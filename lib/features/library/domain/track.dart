@@ -71,8 +71,12 @@ class Track {
   final int createdAtMs;
   final int updatedAtMs;
 
-  bool get isTooShort =>
-      durationMs != null && durationMs! < AppConstants.minAutoIncludeDurationMs;
+  bool get isTooShort {
+    final ms = durationMs;
+    return ms != null && ms < AppConstants.minAutoIncludeDurationMs;
+  }
+
+  bool get hasDuration => duration != null;
 
   String get displayTitle {
     final t = title?.trim();
@@ -121,6 +125,7 @@ class Track {
           userIncluded == other.userIncluded &&
           userHidden == other.userHidden &&
           hasCustomTitle == other.hasCustomTitle &&
+          createdAtMs == other.createdAtMs &&
           updatedAtMs == other.updatedAtMs;
 
   @override
@@ -143,6 +148,7 @@ class Track {
     userIncluded,
     userHidden,
     hasCustomTitle,
+    createdAtMs,
     updatedAtMs,
   );
 }

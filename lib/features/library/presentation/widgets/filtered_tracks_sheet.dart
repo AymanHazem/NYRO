@@ -28,7 +28,6 @@ class _FilteredTracksSheetBody extends ConsumerWidget {
     final filteredAsync = ref.watch(durationFilteredTracksProvider);
     final textTheme = Theme.of(context).textTheme;
     final tokens = context.nyro;
-    final sheetContext = context;
     const minMinutes = AppConstants.minAutoIncludeDurationMinutes;
 
     return SafeArea(
@@ -84,11 +83,12 @@ class _FilteredTracksSheetBody extends ConsumerWidget {
                     itemBuilder: (tileContext, index) {
                       final track = tracks[index];
                       return ListTile(
+                        key: ValueKey(track.id),
                         leading: ArtworkThumbnail(
                           contentUri: track.contentUri,
                           albumId: track.albumId,
                           size: 44,
-                          borderRadius: NyroRadius.sm,
+                          borderRadius: tokens.radiusSm,
                         ),
                         title: Text(
                           track.displayTitle,
@@ -125,9 +125,9 @@ class _FilteredTracksSheetBody extends ConsumerWidget {
                             await ref
                                 .read(libraryControllerProvider.notifier)
                                 .setTrackUserIncluded(track.id, true);
-                            if (sheetContext.mounted) {
+                            if (context.mounted) {
                               showNyroSnackBar(
-                                sheetContext,
+                                context,
                                 'Added “${track.displayTitle}” to library',
                               );
                             }

@@ -183,12 +183,8 @@ class MiniPlayer extends ConsumerWidget {
       reverseDuration: disableAnimations ? Duration.zero : NyroDurations.fast,
       curve: NyroMotion.smoothOut,
       child: AnimatedSwitcher(
-        duration: disableAnimations
-            ? NyroDurations.instant
-            : NyroDurations.normal,
-        reverseDuration: disableAnimations
-            ? NyroDurations.instant
-            : NyroDurations.fast,
+        duration: disableAnimations ? Duration.zero : NyroDurations.normal,
+        reverseDuration: disableAnimations ? Duration.zero : NyroDurations.fast,
         switchInCurve: NyroMotion.smoothOut,
         switchOutCurve: NyroMotion.exit,
         transitionBuilder: (child, anim) {

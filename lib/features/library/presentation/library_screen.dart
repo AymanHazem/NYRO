@@ -18,25 +18,12 @@ import '../domain/track.dart';
 import 'library_controller.dart';
 import 'widgets/library_banners.dart';
 
-sealed class _LibraryMenuAction {
-  const _LibraryMenuAction();
-}
-
-final class _RescanAction extends _LibraryMenuAction {
-  const _RescanAction();
-}
-
-final class _SelectTracksAction extends _LibraryMenuAction {
-  const _SelectTracksAction();
-}
-
-final class _ReorderTracksAction extends _LibraryMenuAction {
-  const _ReorderTracksAction();
-}
-
-final class _SortAction extends _LibraryMenuAction {
-  const _SortAction(this.mode);
-  final LibrarySortMode mode;
+enum _LibraryMenuAction {
+  rescan,
+  select,
+  reorder,
+  sortTitle,
+  sortRecentlyAdded,
 }
 
 class LibraryScreen extends ConsumerWidget {
@@ -53,11 +40,24 @@ class LibraryScreen extends ConsumerWidget {
     final uiState = ref.watch(libraryControllerProvider);
     final controller = ref.read(libraryControllerProvider.notifier);
     final activePlayback = ref.watch(activePlaybackTrackProvider);
+    final scanErrorMessage = scanProgress.errorMessage;
+
+    final visibleIds = uiState.isMultiSelect
+        ? {for (final track in visibleTracks) track.id}
+        : const <int>{};
+    final effectiveSelectedIds = uiState.isMultiSelect
+        ? uiState.selectedTrackIds.intersection(visibleIds)
+        : const <int>{};
 
     return Scaffold(
       backgroundColor: tokens.canvas,
       appBar: uiState.isMultiSelect
-          ? _buildMultiSelectAppBar(context, ref, uiState, visibleTracks)
+          ? _buildMultiSelectAppBar(
+              context,
+              ref,
+              effectiveSelectedIds,
+              visibleTracks,
+            )
           : _buildNormalAppBar(
               context,
               ref,
@@ -119,10 +119,10 @@ class LibraryScreen extends ConsumerWidget {
                   NyroCollapsibleBanner(
                     child:
                         scanProgress.phase == ScanPhase.error &&
-                            scanProgress.errorMessage != null
+                            scanErrorMessage != null
                         ? NyroErrorBanner(
                             key: const ValueKey('scan_error_banner'),
-                            message: scanProgress.errorMessage!,
+                            message: scanErrorMessage,
                             margin: const EdgeInsets.fromLTRB(
                               NyroSpacing.md,
                               NyroSpacing.xs,
@@ -178,7 +178,7 @@ class LibraryScreen extends ConsumerWidget {
                             isPlaying: activePlayback.isPlaying,
                             isMultiSelect: uiState.isMultiSelect,
                             isReorderMode: uiState.isReorderMode,
-                            selectedTrackIds: uiState.selectedTrackIds,
+                            selectedTrackIds: effectiveSelectedIds,
                             onReorder: (oldIndex, legacyNewIndex) =>
                                 controller.reorderVisibleLibrary(
                                   visibleTracks,
@@ -188,10 +188,7 @@ class LibraryScreen extends ConsumerWidget {
                             onTrackTap: (track) {
                               if (uiState.isMultiSelect) {
                                 controller.toggleTrackSelection(track.id);
-                              } else if (ref
-                                      .read(activePlaybackTrackProvider)
-                                      .trackId ==
-                                  track.id) {
+                              } else if (activePlayback.trackId == track.id) {
                                 context.push('/player');
                               } else {
                                 controller.playFromLibrary(
@@ -275,19 +272,21 @@ class LibraryScreen extends ConsumerWidget {
             icon: const Icon(Icons.more_vert_rounded),
             onSelected: (action) {
               switch (action) {
-                case _RescanAction():
+                case _LibraryMenuAction.rescan:
                   controller.triggerRescan();
-                case _SelectTracksAction():
+                case _LibraryMenuAction.select:
                   if (hasTracks) controller.enterMultiSelect();
-                case _ReorderTracksAction():
+                case _LibraryMenuAction.reorder:
                   if (canReorder) controller.toggleReorderMode();
-                case _SortAction(:final mode):
-                  controller.setSortMode(mode);
+                case _LibraryMenuAction.sortTitle:
+                  controller.setSortMode(LibrarySortMode.title);
+                case _LibraryMenuAction.sortRecentlyAdded:
+                  controller.setSortMode(LibrarySortMode.recentlyAdded);
               }
             },
             itemBuilder: (context) => [
               PopupMenuItem<_LibraryMenuAction>(
-                value: const _RescanAction(),
+                value: _LibraryMenuAction.rescan,
                 enabled: !isScanning,
                 child: NyroMenuRow(
                   icon: Icons.refresh_rounded,
@@ -296,7 +295,7 @@ class LibraryScreen extends ConsumerWidget {
               ),
               if (hasTracks)
                 const PopupMenuItem<_LibraryMenuAction>(
-                  value: _SelectTracksAction(),
+                  value: _LibraryMenuAction.select,
                   child: NyroMenuRow(
                     icon: Icons.checklist_rounded,
                     label: 'Select tracks',
@@ -304,7 +303,7 @@ class LibraryScreen extends ConsumerWidget {
                 ),
               if (canReorder)
                 const PopupMenuItem<_LibraryMenuAction>(
-                  value: _ReorderTracksAction(),
+                  value: _LibraryMenuAction.reorder,
                   child: NyroMenuRow(
                     icon: Icons.reorder_rounded,
                     label: 'Reorder tracks',
@@ -312,12 +311,15 @@ class LibraryScreen extends ConsumerWidget {
                 ),
               const PopupMenuDivider(),
               // Manual order is entered only by dragging/reordering, not via sort menu.
-              for (final mode in const [
-                LibrarySortMode.title,
-                LibrarySortMode.recentlyAdded,
+              for (final (action, mode) in const [
+                (_LibraryMenuAction.sortTitle, LibrarySortMode.title),
+                (
+                  _LibraryMenuAction.sortRecentlyAdded,
+                  LibrarySortMode.recentlyAdded,
+                ),
               ])
                 PopupMenuItem<_LibraryMenuAction>(
-                  value: _SortAction(mode),
+                  value: action,
                   child: NyroMenuRow(
                     icon: uiState.sortMode == mode
                         ? Icons.radio_button_checked_rounded
@@ -338,11 +340,11 @@ class LibraryScreen extends ConsumerWidget {
   PreferredSizeWidget _buildMultiSelectAppBar(
     BuildContext context,
     WidgetRef ref,
-    LibraryUiState uiState,
+    Set<int> effectiveSelectedIds,
     List<Track> visibleTracks,
   ) {
     final controller = ref.read(libraryControllerProvider.notifier);
-    final selectedIds = uiState.selectedTrackIds.toList();
+    final selectedIds = effectiveSelectedIds.toList();
 
     return MultiSelectAppBar(
       selectedCount: selectedIds.length,

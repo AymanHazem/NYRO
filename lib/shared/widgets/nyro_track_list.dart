@@ -46,6 +46,8 @@ class NyroTrackList extends StatelessWidget {
   Widget _buildTile(Track track, int index, {required bool reorderable}) {
     final isCurrent = track.id == currentTrackId;
     final reorderCallback = onReorder;
+    final tapCallback = onTrackTap;
+    final moreCallback = onTrackMorePressed;
     final canMove = reorderable && reorderCallback != null;
     return TrackTile(
       key: ValueKey('${keyPrefix}_${track.id}'),
@@ -68,10 +70,10 @@ class NyroTrackList extends StatelessWidget {
               reorderCallback(index, toLegacyReorderIndex(index, index + 1));
             }
           : null,
-      onTap: onTrackTap == null ? null : () => onTrackTap!(track),
-      onMorePressed: isMultiSelect || onTrackMorePressed == null
+      onTap: tapCallback == null ? null : () => tapCallback(track),
+      onMorePressed: isMultiSelect || moreCallback == null
           ? null
-          : () => onTrackMorePressed!(track),
+          : () => moreCallback(track),
     );
   }
 
@@ -79,7 +81,9 @@ class NyroTrackList extends StatelessWidget {
   Widget build(BuildContext context) {
     final reorderCallback = onReorder;
     final rowExtent = NyroLayout.scaledTrackRowHeight(context);
-    if (!isMultiSelect && reorderCallback != null) {
+    if (reorderCallback != null) {
+      // Keep the same ReorderableListView across browse/reorder/multi-select so
+      // entering or exiting multi-select preserves scroll position.
       return ReorderableListView.builder(
         padding: padding,
         itemExtent: rowExtent,
@@ -90,11 +94,12 @@ class NyroTrackList extends StatelessWidget {
         proxyDecorator: nyroReorderProxyDecorator,
         itemCount: tracks.length,
         onReorderItem: (oldIndex, newIndex) {
+          if (isMultiSelect) return;
           HapticFeedback.selectionClick();
           reorderCallback(oldIndex, toLegacyReorderIndex(oldIndex, newIndex));
         },
         itemBuilder: (context, index) =>
-            _buildTile(tracks[index], index, reorderable: true),
+            _buildTile(tracks[index], index, reorderable: !isMultiSelect),
       );
     }
 

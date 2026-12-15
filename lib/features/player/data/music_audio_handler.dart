@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:collection';
 
 import 'package:audio_service/audio_service.dart';
 
@@ -16,7 +15,9 @@ import '../domain/playback_queue.dart';
 import '../domain/playback_snapshot.dart';
 import 'just_audio_engine.dart';
 import 'media_session_mapper.dart';
+import 'media_session_publisher.dart';
 import 'playback_repository.dart';
+import 'resume_position_store.dart';
 
 /// Sole owner of NYRO's single [AudioEngine] instance and Android media session.
 class MusicAudioHandler extends BaseAudioHandler
@@ -26,15 +27,19 @@ class MusicAudioHandler extends BaseAudioHandler
   static const String customActionCycleRepeat =
       MediaSessionMapper.customActionCycleRepeat;
 
-  static const int _maxResolvedArtUris = 80;
-
   MusicAudioHandler({
     required this._playbackRepository,
     required this._libraryRepository,
     required this._playlistRepository,
-    this._mediaStoreClient,
+    MediaStoreClient? mediaStoreClient,
     AudioEngine? engine,
-  }) : _engine = engine ?? JustAudioEngine() {
+  }) : _engine = engine ?? JustAudioEngine(),
+       _resumeStore = ResumePositionStore(_libraryRepository) {
+    _sessionPublisher = MediaSessionPublisher(
+      mediaStoreClient: mediaStoreClient,
+      onPublishQueue: queue.add,
+      onPublishMediaItem: mediaItem.add,
+    );
     _bindEngineStreams();
     _bindFavoritesStream();
   }
@@ -42,8 +47,9 @@ class MusicAudioHandler extends BaseAudioHandler
   final PlaybackRepository _playbackRepository;
   final LibraryRepository _libraryRepository;
   final PlaylistRepository _playlistRepository;
-  final MediaStoreClient? _mediaStoreClient;
   final AudioEngine _engine;
+  final ResumePositionStore _resumeStore;
+  late final MediaSessionPublisher _sessionPublisher;
 
   final StreamController<NyroPlaybackSnapshot> _snapshotController =
       StreamController<NyroPlaybackSnapshot>.broadcast();
@@ -60,12 +66,7 @@ class MusicAudioHandler extends BaseAudioHandler
   bool _isStopping = false;
   bool _isStopped = false;
   int _playbackEpoch = 0;
-  int _queueWindowStart = 0;
-  int _queueWindowLength = 0;
-  final Map<int, int> _resumePositions = {};
-  Future<void>? _resumePositionsLoadFuture;
   Set<int> _favoriteTrackIds = const {};
-  final LinkedHashMap<int, Uri> _resolvedArtUris = LinkedHashMap<int, Uri>();
 
   late final StreamSubscription<AudioEngineState> _engineStateSub;
   late final StreamSubscription<Duration> _positionSub;
@@ -80,6 +81,11 @@ class MusicAudioHandler extends BaseAudioHandler
   Stream<Duration> get positionStream => _positionController.stream;
 
   Duration get currentPosition => _lastPosition;
+
+  bool isActiveSource(PlaybackContextType sourceType, [String? sourceId]) {
+    return _snapshot.queue.isNotEmpty &&
+        _snapshot.queue.context.matchesSource(sourceType, sourceId);
+  }
 
   void _bindEngineStreams() {
     _engineStateSub = _engine.stateStream.listen((state) {
@@ -142,7 +148,7 @@ class MusicAudioHandler extends BaseAudioHandler
     try {
       final saved = await _playbackRepository.loadState();
       if (saved == null || _playbackEpoch != restoreEpoch) return;
-      await _ensureResumePositionsLoaded();
+      await _resumeStore.ensureLoaded();
       if (_playbackEpoch != restoreEpoch) return;
 
       const speed = AppConstants.defaultPlaybackSpeed;
@@ -179,8 +185,7 @@ class MusicAudioHandler extends BaseAudioHandler
 
       final track = restoredQueue.currentTrack;
       // Default to beginning unless user marked this track to resume where it stopped.
-      final resume = _resumeInfoFor(track);
-      final restoredPos = resume.position;
+      final resume = _resumeStore.infoFor(track);
 
       _emitSnapshot(
         _snapshot.copyWith(
@@ -194,15 +199,15 @@ class MusicAudioHandler extends BaseAudioHandler
         ),
       );
       _isRestoredLoaded = false;
-      _publishQueueMediaItems();
+      _sessionPublisher.publishQueue(_snapshot.queue);
       _publishCurrentMediaItem();
       _publishAudioServiceState();
-      _emitPosition(restoredPos);
+      _emitPosition(resume.position);
 
       // Prepare paused source cleanly on cold launch without ever autoplaying.
       if (track != null) {
         await _prepareCurrentTrack(
-          initialPosition: restoredPos,
+          initialPosition: resume.position,
           autoPlay: false,
         );
       }
@@ -250,20 +255,6 @@ class MusicAudioHandler extends BaseAudioHandler
     );
   }
 
-  Duration _clampRestoredPosition({
-    required int savedPositionMs,
-    required bool matched,
-    required int? trackDurationMs,
-  }) {
-    if (!matched || savedPositionMs <= 0) return Duration.zero;
-    if (trackDurationMs != null &&
-        trackDurationMs > 0 &&
-        savedPositionMs > trackDurationMs) {
-      return Duration(milliseconds: trackDurationMs);
-    }
-    return Duration(milliseconds: savedPositionMs);
-  }
-
   Future<void> playFromSource({
     required List<Track> sourceTracks,
     required int startTrackId,
@@ -285,10 +276,10 @@ class MusicAudioHandler extends BaseAudioHandler
 
     final callEpoch = ++_playbackEpoch;
     _saveCurrentResumePositionIfEnabled();
-    await _ensureResumePositionsLoaded();
+    await _resumeStore.ensureLoaded();
     if (_playbackEpoch != callEpoch) return;
 
-    final resume = _resumeInfoFor(nextQueue.currentTrack);
+    final resume = _resumeStore.infoFor(nextQueue.currentTrack);
     _emitPosition(resume.position);
     _emitSnapshot(
       _snapshot.copyWith(
@@ -299,7 +290,7 @@ class MusicAudioHandler extends BaseAudioHandler
         resumePositionEnabled: resume.enabled,
       ),
     );
-    _publishQueueMediaItems();
+    _sessionPublisher.publishQueue(_snapshot.queue);
     await _prepareCurrentTrack(
       initialPosition: resume.position,
       autoPlay: true,
@@ -438,10 +429,9 @@ class MusicAudioHandler extends BaseAudioHandler
 
   @override
   Future<void> skipToQueueItem(int index) {
-    if (index < 0 || index >= _queueWindowLength) {
-      return Future<void>.value();
-    }
-    return skipToQueueIndex(_queueWindowStart + index);
+    final resolved = _sessionPublisher.resolveWindowItemIndex(index);
+    if (resolved == null) return Future<void>.value();
+    return skipToQueueIndex(resolved);
   }
 
   Future<void> skipToQueueIndex(int index) async {
@@ -486,7 +476,7 @@ class MusicAudioHandler extends BaseAudioHandler
   Future<void> setShuffle(bool enabled) async {
     final updatedQueue = _snapshot.queue.withShuffle(enabled);
     _emitSnapshot(_snapshot.copyWith(queue: updatedQueue));
-    _publishQueueMediaItems();
+    _sessionPublisher.publishQueue(_snapshot.queue);
     _publishAudioServiceState();
     await persistNow();
   }
@@ -533,9 +523,9 @@ class MusicAudioHandler extends BaseAudioHandler
     var resumeEnabled = _snapshot.resumePositionEnabled;
     if (wasEmpty) {
       final callEpoch = ++_playbackEpoch;
-      await _ensureResumePositionsLoaded();
+      await _resumeStore.ensureLoaded();
       if (_playbackEpoch != callEpoch) return;
-      final resume = _resumeInfoFor(updated.currentTrack);
+      final resume = _resumeStore.infoFor(updated.currentTrack);
       initialPos = resume.position;
       resumeEnabled = resume.enabled;
       _emitPosition(initialPos);
@@ -548,7 +538,7 @@ class MusicAudioHandler extends BaseAudioHandler
         resumePositionEnabled: resumeEnabled,
       ),
     );
-    _publishQueueMediaItems();
+    _sessionPublisher.publishQueue(_snapshot.queue);
     if (wasEmpty) {
       await _prepareCurrentTrack(initialPosition: initialPos, autoPlay: true);
       await persistNow();
@@ -560,7 +550,7 @@ class MusicAudioHandler extends BaseAudioHandler
   Future<void> reorderQueue(int oldIndex, int newIndex) async {
     final updated = _snapshot.queue.moveItem(oldIndex, newIndex);
     _emitSnapshot(_snapshot.copyWith(queue: updated));
-    _publishQueueMediaItems();
+    _sessionPublisher.publishQueue(_snapshot.queue);
     _publishAudioServiceState();
   }
 
@@ -569,10 +559,12 @@ class MusicAudioHandler extends BaseAudioHandler
     final removedCurrent = index == _snapshot.queue.currentIndex;
     final wasPlaying = _snapshot.isPlaying;
     final updated = _snapshot.queue.removeItemAt(index);
-    await _applyQueueRemoval(
+    await _applyQueueTransition(
       updated,
-      removedCurrent: removedCurrent,
-      wasPlaying: wasPlaying,
+      trackChanged: removedCurrent,
+      autoPlay: wasPlaying,
+      clearError: true,
+      persistAfterPrepare: true,
     );
   }
 
@@ -581,67 +573,47 @@ class MusicAudioHandler extends BaseAudioHandler
     final updated = _snapshot.queue.updateTrackMetadata(track);
     if (identical(updated, _snapshot.queue)) return;
     _emitSnapshot(_snapshot.copyWith(queue: updated));
-    _publishQueueMediaItems();
+    _sessionPublisher.publishQueue(_snapshot.queue);
     _publishCurrentMediaItem();
     _publishAudioServiceState();
   }
 
+  Future<void> updateActivePlaylistName(
+    String playlistId,
+    String newName,
+  ) async {
+    if (!isActiveSource(PlaybackContextType.playlist, playlistId)) return;
+    final updatedQueue = _snapshot.queue.withContext(
+      PlaybackContext.playlist(playlistId: playlistId, name: newName),
+    );
+    _emitSnapshot(_snapshot.copyWith(queue: updatedQueue));
+  }
+
+  Future<void> handlePlaylistDeleted(String playlistId) async {
+    if (!isActiveSource(PlaybackContextType.playlist, playlistId)) return;
+    final updatedQueue = _snapshot.queue.withContext(
+      const PlaybackContext.library(),
+    );
+    _emitSnapshot(_snapshot.copyWith(queue: updatedQueue));
+    await persistNow();
+  }
+
   Future<void> removeTrackById(int trackId) async {
-    if (_resumePositions.remove(trackId) != null) {
-      unawaited(_persistResumePositions());
+    if (_resumeStore.remove(trackId)) {
+      _resumeStore.persistInBackground();
     }
     if (_snapshot.queue.isEmpty) return;
     final removedCurrent = _snapshot.currentTrack?.id == trackId;
     final wasPlaying = _snapshot.isPlaying;
     final updated = _snapshot.queue.removeTrackById(trackId);
     if (identical(updated, _snapshot.queue)) return;
-    await _applyQueueRemoval(
+    await _applyQueueTransition(
       updated,
-      removedCurrent: removedCurrent,
-      wasPlaying: wasPlaying,
+      trackChanged: removedCurrent,
+      autoPlay: wasPlaying,
+      clearError: true,
+      persistAfterPrepare: true,
     );
-  }
-
-  Future<void> _applyQueueRemoval(
-    PlaybackQueue updated, {
-    required bool removedCurrent,
-    required bool wasPlaying,
-  }) async {
-    if (removedCurrent || updated.isEmpty) {
-      _saveCurrentResumePositionIfEnabled();
-    }
-    final resume = removedCurrent || updated.isEmpty
-        ? _resumeInfoFor(updated.currentTrack)
-        : (enabled: _snapshot.resumePositionEnabled, position: _lastPosition);
-    if (removedCurrent) {
-      _emitPosition(resume.position);
-    }
-    _emitSnapshot(
-      _snapshot.copyWith(
-        queue: updated,
-        speed: removedCurrent ? AppConstants.defaultPlaybackSpeed : null,
-        clearError: true,
-        resumePositionEnabled: resume.enabled,
-      ),
-    );
-    _publishQueueMediaItems();
-
-    if (updated.isEmpty) {
-      // stop() persists the cleared playback state and transitions to idle.
-      await stop();
-      return;
-    }
-
-    if (removedCurrent) {
-      _playbackEpoch++;
-      await _prepareCurrentTrack(
-        initialPosition: resume.position,
-        autoPlay: wasPlaying,
-      );
-      await persistNow();
-    } else {
-      _publishAudioServiceState();
-    }
   }
 
   Future<void> reconcileActiveSource({
@@ -649,40 +621,62 @@ class MusicAudioHandler extends BaseAudioHandler
     String? sourceId,
     required List<Track> updatedTracks,
   }) async {
-    if (_snapshot.queue.isEmpty) return;
-    if (!_snapshot.queue.context.matchesSource(sourceType, sourceId)) return;
+    if (!isActiveSource(sourceType, sourceId)) return;
 
     final previousCurrentId = _snapshot.currentTrack?.id;
     final reconciled = _snapshot.queue.reconcileWithSourceOrder(updatedTracks);
     final trackChanged = reconciled.currentTrack?.id != previousCurrentId;
-    if (reconciled.isEmpty || trackChanged) {
+    await _applyQueueTransition(
+      reconciled,
+      trackChanged: trackChanged,
+      autoPlay: _snapshot.isPlaying,
+      clearError: false,
+      persistAfterPrepare: false,
+    );
+  }
+
+  Future<void> _applyQueueTransition(
+    PlaybackQueue updated, {
+    required bool trackChanged,
+    required bool autoPlay,
+    required bool clearError,
+    required bool persistAfterPrepare,
+  }) async {
+    if (trackChanged || updated.isEmpty) {
       _saveCurrentResumePositionIfEnabled();
     }
-    final resume = reconciled.isEmpty || trackChanged
-        ? _resumeInfoFor(reconciled.currentTrack)
+    final resume = trackChanged || updated.isEmpty
+        ? _resumeStore.infoFor(updated.currentTrack)
         : (enabled: _snapshot.resumePositionEnabled, position: _lastPosition);
     if (trackChanged) {
       _emitPosition(resume.position);
     }
     _emitSnapshot(
       _snapshot.copyWith(
-        queue: reconciled,
+        queue: updated,
         speed: trackChanged ? AppConstants.defaultPlaybackSpeed : null,
+        clearError: clearError,
         resumePositionEnabled: resume.enabled,
       ),
     );
-    _publishQueueMediaItems();
-    _publishAudioServiceState();
+    _sessionPublisher.publishQueue(_snapshot.queue);
 
-    // Never abruptly restart the currently playing track if it still exists.
-    if (reconciled.isEmpty) {
+    if (updated.isEmpty) {
       await stop();
-    } else if (trackChanged) {
+      return;
+    }
+
+    if (trackChanged) {
       _playbackEpoch++;
       await _prepareCurrentTrack(
         initialPosition: resume.position,
-        autoPlay: _snapshot.isPlaying,
+        autoPlay: autoPlay,
       );
+      if (persistAfterPrepare) {
+        await persistNow();
+      }
+    } else {
+      _publishAudioServiceState();
     }
   }
 
@@ -702,81 +696,30 @@ class MusicAudioHandler extends BaseAudioHandler
   Future<bool> toggleResumePosition() async {
     final trackId = _snapshot.currentTrack?.id;
     if (trackId == null) return false;
-    await _ensureResumePositionsLoaded();
+    await _resumeStore.ensureLoaded();
     if (_snapshot.currentTrack?.id != trackId) return false;
-    final enabled = !_resumePositions.containsKey(trackId);
-    if (enabled) {
-      final posMs = _lastPosition.inMilliseconds;
-      _resumePositions[trackId] = posMs < 0 ? 0 : posMs;
-    } else {
-      _resumePositions.remove(trackId);
-    }
+
+    final enabled = _resumeStore.toggle(trackId, _lastPosition);
     _emitSnapshot(_snapshot.copyWith(resumePositionEnabled: enabled));
-    await _persistResumePositions();
+    await _resumeStore.persist();
     if (enabled) {
       await persistNow();
     }
     return enabled;
   }
 
-  Future<void> _ensureResumePositionsLoaded() {
-    return _resumePositionsLoadFuture ??= () async {
-      try {
-        final loaded = await _libraryRepository.getResumePositions();
-        for (final entry in loaded.entries) {
-          _resumePositions.putIfAbsent(entry.key, () => entry.value);
-        }
-      } catch (e) {
-        _resumePositionsLoadFuture = null;
-        AppLogger.error(
-          'MusicAudioHandler',
-          'Failed to load resume positions',
-          e,
-        );
-      }
-    }();
-  }
-
-  ({bool enabled, Duration position}) _resumeInfoFor(Track? track) {
-    if (track == null) return (enabled: false, position: Duration.zero);
-    final savedMs = _resumePositions[track.id];
-    if (savedMs == null) return (enabled: false, position: Duration.zero);
-    return (
-      enabled: true,
-      position: _clampRestoredPosition(
-        savedPositionMs: savedMs,
-        matched: true,
-        trackDurationMs: track.durationMs,
-      ),
-    );
-  }
-
   void _saveCurrentResumePositionIfEnabled({int? overridePositionMs}) {
     final currentId = _snapshot.currentTrack?.id;
-    if (currentId == null || !_resumePositions.containsKey(currentId)) return;
     final posMs = overridePositionMs ?? _lastPosition.inMilliseconds;
-    _resumePositions[currentId] = posMs < 0 ? 0 : posMs;
-    unawaited(_persistResumePositions());
-  }
-
-  Future<void> _persistResumePositions() async {
-    try {
-      await _libraryRepository.setResumePositions(_resumePositions);
-    } catch (e) {
-      AppLogger.error(
-        'MusicAudioHandler',
-        'Failed to persist resume positions',
-        e,
-      );
+    if (_resumeStore.recordIfEnabled(currentId, posMs)) {
+      _resumeStore.persistInBackground();
     }
   }
 
   Future<void> persistNow() async {
     final currentId = _snapshot.currentTrack?.id;
-    if (currentId != null && _resumePositions.containsKey(currentId)) {
-      final posMs = _lastPosition.inMilliseconds;
-      _resumePositions[currentId] = posMs < 0 ? 0 : posMs;
-      await _persistResumePositions();
+    if (_resumeStore.recordIfEnabled(currentId, _lastPosition.inMilliseconds)) {
+      await _resumeStore.persist();
     }
     try {
       await _playbackRepository.saveState(
@@ -840,11 +783,11 @@ class MusicAudioHandler extends BaseAudioHandler
     if (saveOutgoingPosition) {
       _saveCurrentResumePositionIfEnabled();
     }
-    await _ensureResumePositionsLoaded();
+    await _resumeStore.ensureLoaded();
     if (_playbackEpoch != callEpoch) return;
 
     final updatedQueue = _snapshot.queue.withCurrentIndex(index);
-    final resume = _resumeInfoFor(updatedQueue.currentTrack);
+    final resume = _resumeStore.infoFor(updatedQueue.currentTrack);
     _emitPosition(resume.position);
     _emitSnapshot(
       _snapshot.copyWith(
@@ -855,8 +798,8 @@ class MusicAudioHandler extends BaseAudioHandler
         resumePositionEnabled: resume.enabled,
       ),
     );
-    if (_needsQueueWindowRefresh(updatedQueue)) {
-      _publishQueueMediaItems();
+    if (_sessionPublisher.needsWindowRefresh(updatedQueue)) {
+      _sessionPublisher.publishQueue(updatedQueue);
     }
     await _prepareCurrentTrack(
       initialPosition: resume.position,
@@ -885,14 +828,13 @@ class MusicAudioHandler extends BaseAudioHandler
         initialPosition: initialPosition,
         tag: MediaSessionMapper.toMediaItem(
           track,
-          cachedArtUri: _resolvedArtUris[track.id],
+          cachedArtUri: _sessionPublisher.cachedArtUriFor(track.id),
         ),
       );
       if (_playbackEpoch != loadEpoch) return;
       final Duration? loadedDuration;
       switch (result) {
         case AudioLoadInterrupted():
-          // Another track load superseded this one cleanly; ignore.
           return;
         case AudioLoadSucceeded(:final duration):
           loadedDuration = duration;
@@ -947,75 +889,13 @@ class MusicAudioHandler extends BaseAudioHandler
     _publishAudioServiceState();
   }
 
-  bool _needsQueueWindowRefresh(PlaybackQueue queue) {
-    if (queue.length <= _queueWindowLength) return false;
-    final idx = queue.currentIndex;
-    final windowEnd = _queueWindowStart + _queueWindowLength;
-    final nearStart = _queueWindowStart > 0 && idx < _queueWindowStart + 10;
-    final nearEnd = windowEnd < queue.length && idx >= windowEnd - 10;
-    return idx < _queueWindowStart || idx >= windowEnd || nearStart || nearEnd;
-  }
-
-  void _publishQueueMediaItems() {
-    final window = MediaSessionMapper.buildQueueWindow(
-      _snapshot.queue,
-      cachedArtUriFor: (id) => _resolvedArtUris[id],
-    );
-    _queueWindowStart = window.startIndex;
-    _queueWindowLength = window.items.length;
-    queue.add(window.items);
-  }
-
   void _publishCurrentMediaItem({Duration? resolvedDuration}) {
-    final track = _snapshot.currentTrack;
-    if (track == null) {
-      mediaItem.add(null);
-      return;
-    }
-    mediaItem.add(
-      MediaSessionMapper.toMediaItem(
-        track,
-        resolvedDuration: resolvedDuration,
-        cachedArtUri: _resolvedArtUris[track.id],
-      ),
+    _sessionPublisher.publishCurrentTrack(
+      _snapshot.currentTrack,
+      resolvedDuration: resolvedDuration,
+      currentTrackId: () => _snapshot.currentTrack?.id,
+      currentDuration: () => _snapshot.duration,
     );
-    if (_mediaStoreClient != null && !_resolvedArtUris.containsKey(track.id)) {
-      unawaited(
-        _resolveAndPublishTrackArtwork(
-          track,
-          resolvedDuration: resolvedDuration,
-        ),
-      );
-    }
-  }
-
-  Future<void> _resolveAndPublishTrackArtwork(
-    Track track, {
-    Duration? resolvedDuration,
-  }) async {
-    final client = _mediaStoreClient;
-    if (client == null) return;
-    final path = await client.resolveMediaArtworkFile(
-      contentUri: track.contentUri,
-      albumId: track.albumId,
-      size: 512,
-    );
-    if (path == null || path.isEmpty) return;
-    final artUri = Uri.file(path);
-    _resolvedArtUris.remove(track.id);
-    _resolvedArtUris[track.id] = artUri;
-    while (_resolvedArtUris.length > _maxResolvedArtUris) {
-      _resolvedArtUris.remove(_resolvedArtUris.keys.first);
-    }
-    if (_snapshot.currentTrack?.id == track.id) {
-      mediaItem.add(
-        MediaSessionMapper.toMediaItem(
-          track,
-          resolvedDuration: resolvedDuration ?? _snapshot.duration,
-          cachedArtUri: artUri,
-        ),
-      );
-    }
   }
 
   void _publishAudioServiceState() {
@@ -1032,12 +912,6 @@ class MusicAudioHandler extends BaseAudioHandler
 
     final currentTrackId = _snapshot.currentTrack?.id;
     final engineState = _engine.state;
-    final rawIndex = _snapshot.queue.currentIndex;
-    final publishedQueueIndex =
-        rawIndex >= _queueWindowStart &&
-            rawIndex < _queueWindowStart + _queueWindowLength
-        ? rawIndex - _queueWindowStart
-        : null;
     playbackState.add(
       MediaSessionMapper.activeState(
         snapshot: _snapshot,
@@ -1048,7 +922,9 @@ class MusicAudioHandler extends BaseAudioHandler
         isFavorite:
             currentTrackId != null &&
             _favoriteTrackIds.contains(currentTrackId),
-        queueIndex: publishedQueueIndex,
+        queueIndex: _sessionPublisher.windowRelativeIndex(
+          _snapshot.queue.currentIndex,
+        ),
       ),
     );
   }

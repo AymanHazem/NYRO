@@ -1,5 +1,3 @@
-import 'package:flutter/physics.dart' show SpringDescription, SpringSimulation;
-import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -11,6 +9,9 @@ import '../features/playlists/presentation/playlists_screen.dart';
 import '../features/search/presentation/search_screen.dart';
 import '../features/settings/presentation/settings_screen.dart';
 import 'nyro_bottom_dock.dart';
+import 'nyro_player_route.dart';
+
+export 'nyro_player_route.dart' show NyroPlayerPage, NyroPlayerRoute;
 
 GoRouter createNyroRouter() {
   final rootNavigatorKey = GlobalKey<NavigatorState>(debugLabel: 'root');
@@ -68,11 +69,20 @@ GoRouter createNyroRouter() {
       GoRoute(
         path: '/search',
         parentNavigatorKey: rootNavigatorKey,
-        pageBuilder: (context, state) => _buildTransitionPage(
+        pageBuilder: (context, state) => CustomTransitionPage<void>(
           key: state.pageKey,
-          duration: NyroDurations.normal,
-          reverseDuration: NyroDurations.fast,
+          transitionDuration: NyroDurations.normal,
+          reverseTransitionDuration: NyroDurations.fast,
           child: const SearchScreen(),
+          transitionsBuilder: (context, animation, secondaryAnimation, child) {
+            if (MediaQuery.disableAnimationsOf(context)) {
+              return child;
+            }
+            return FadeTransition(
+              opacity: animation.drive(nyroFadeCurveTween),
+              child: child,
+            );
+          },
         ),
       ),
       GoRoute(
@@ -84,8 +94,6 @@ GoRouter createNyroRouter() {
     ],
   );
 }
-
-final _nyroFadeCurveTween = CurveTween(curve: NyroMotion.decelerate);
 
 /// Fast opacity crossfade (`<= 150ms`) between bottom-dock branches while
 /// preserving scroll/nav state and keeping inactive branches offstage once
@@ -139,10 +147,13 @@ class _AnimatedBranchContainerState extends State<_AnimatedBranchContainer>
   void didUpdateWidget(covariant _AnimatedBranchContainer oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (widget.currentIndex != oldWidget.currentIndex) {
+      if (MediaQuery.disableAnimationsOf(context)) {
+        _outgoingIndex = null;
+        _controller.value = 1.0;
+        return;
+      }
       _outgoingIndex = oldWidget.currentIndex;
-      _controller.duration = MediaQuery.disableAnimationsOf(context)
-          ? NyroDurations.instant
-          : NyroDurations.fast;
+      _controller.duration = NyroDurations.fast;
       _controller.forward(from: 0.0);
     }
   }
@@ -202,237 +213,4 @@ class _AnimatedBranchContainerState extends State<_AnimatedBranchContainer>
       children: [for (final index in order) _buildBranchLayer(index)],
     );
   }
-}
-
-/// Opaque when settled (avoiding background overdraw and duplicate semantics),
-/// while supporting live 1:1 vertical drag-to-dismiss that reveals the route
-/// underneath as soon as the gesture starts.
-class NyroPlayerPage extends Page<void> {
-  const NyroPlayerPage({super.key, required this.child});
-
-  final Widget child;
-
-  @override
-  Route<void> createRoute(BuildContext context) {
-    return NyroPlayerRoute(page: this);
-  }
-}
-
-class NyroPlayerRoute extends PageRoute<void> {
-  NyroPlayerRoute({required NyroPlayerPage page}) : super(settings: page);
-
-  static const SpringDescription _snapSpring = SpringDescription(
-    mass: 1.0,
-    stiffness: 320.0,
-    damping: 28.0,
-  );
-
-  static final Animatable<Offset> _entrySlideTween = Tween<Offset>(
-    begin: const Offset(0, 0.14),
-    end: Offset.zero,
-  ).chain(_nyroFadeCurveTween);
-
-  bool _interactiveDismiss = false;
-  bool _gestureActive = false;
-
-  NyroPlayerPage get _page => settings as NyroPlayerPage;
-
-  @override
-  bool get opaque => true;
-
-  @override
-  bool get maintainState => true;
-
-  @override
-  Color? get barrierColor => null;
-
-  @override
-  String? get barrierLabel => null;
-
-  @override
-  Duration get transitionDuration => NyroDurations.emphasis;
-
-  @override
-  Duration get reverseTransitionDuration => NyroDurations.normal;
-
-  @override
-  AnimationController createAnimationController() {
-    final ctrl = super.createAnimationController();
-    ctrl.addStatusListener(_handleControllerStatus);
-    return ctrl;
-  }
-
-  void _handleControllerStatus(AnimationStatus status) {
-    if (status == AnimationStatus.completed) {
-      if (_interactiveDismiss) {
-        _interactiveDismiss = false;
-        changedInternalState();
-      }
-      _endUserGestureIfNeeded();
-    } else if (status == AnimationStatus.dismissed) {
-      _endUserGestureIfNeeded();
-    }
-  }
-
-  void _endUserGestureIfNeeded() {
-    if (_gestureActive) {
-      _gestureActive = false;
-      navigator?.didStopUserGesture();
-    }
-  }
-
-  @override
-  void dispose() {
-    _endUserGestureIfNeeded();
-    super.dispose();
-  }
-
-  void startInteractiveDismiss() {
-    final ctrl = controller;
-    if (ctrl == null) return;
-    if (!_gestureActive) {
-      _gestureActive = true;
-      navigator?.didStartUserGesture();
-    }
-    if (!_interactiveDismiss) {
-      _interactiveDismiss = true;
-      changedInternalState();
-    }
-    ctrl.stop();
-  }
-
-  void updateInteractiveDismiss(double deltaDy, double screenHeight) {
-    final ctrl = controller;
-    if (ctrl == null || screenHeight <= 0) return;
-    ctrl.value = (ctrl.value - deltaDy / screenHeight).clamp(0.0, 1.0);
-  }
-
-  void endInteractiveDismiss({
-    required double velocityPxPerSec,
-    required double screenHeight,
-    required bool disableAnimations,
-    required VoidCallback onDismiss,
-  }) {
-    final ctrl = controller;
-    if (ctrl == null) {
-      if (_interactiveDismiss) {
-        _interactiveDismiss = false;
-        changedInternalState();
-      }
-      _endUserGestureIfNeeded();
-      return;
-    }
-
-    final draggedFraction = 1.0 - ctrl.value;
-    final shouldDismiss = velocityPxPerSec > 450.0 || draggedFraction > 0.22;
-
-    if (shouldDismiss) {
-      HapticFeedback.selectionClick();
-      _endUserGestureIfNeeded();
-      onDismiss();
-      return;
-    }
-
-    if (ctrl.value >= 1.0) {
-      if (_interactiveDismiss) {
-        _interactiveDismiss = false;
-        changedInternalState();
-      }
-      _endUserGestureIfNeeded();
-      return;
-    }
-
-    if (disableAnimations) {
-      ctrl.animateTo(
-        1.0,
-        duration: NyroDurations.instant,
-        curve: NyroMotion.smoothOut,
-      );
-      return;
-    }
-
-    final normalizedVelocity = screenHeight > 0
-        ? -velocityPxPerSec / screenHeight
-        : 0.0;
-    ctrl.animateWith(
-      SpringSimulation(_snapSpring, ctrl.value, 1.0, normalizedVelocity),
-    );
-  }
-
-  @override
-  Widget buildPage(
-    BuildContext context,
-    Animation<double> animation,
-    Animation<double> secondaryAnimation,
-  ) {
-    return _page.child;
-  }
-
-  @override
-  Widget buildTransitions(
-    BuildContext context,
-    Animation<double> animation,
-    Animation<double> secondaryAnimation,
-    Widget child,
-  ) {
-    if (_interactiveDismiss) {
-      final screenHeight = MediaQuery.sizeOf(context).height;
-      return AnimatedBuilder(
-        animation: animation,
-        child: child,
-        builder: (context, child) {
-          final value = animation.value.clamp(0.0, 1.0);
-          final dy = (1.0 - value) * screenHeight;
-          final scrimAlpha = (value * 0.85).clamp(0.0, 0.85);
-          return Stack(
-            children: [
-              Positioned.fill(
-                child: IgnorePointer(
-                  child: ColoredBox(
-                    color: context.nyro.canvas.withValues(alpha: scrimAlpha),
-                  ),
-                ),
-              ),
-              Transform.translate(offset: Offset(0, dy), child: child),
-            ],
-          );
-        },
-      );
-    }
-
-    if (MediaQuery.disableAnimationsOf(context)) {
-      return child;
-    }
-
-    return SlideTransition(
-      position: animation.drive(_entrySlideTween),
-      child: FadeTransition(
-        opacity: animation.drive(_nyroFadeCurveTween),
-        child: child,
-      ),
-    );
-  }
-}
-
-CustomTransitionPage<void> _buildTransitionPage({
-  required LocalKey key,
-  required Duration duration,
-  required Duration reverseDuration,
-  required Widget child,
-}) {
-  return CustomTransitionPage<void>(
-    key: key,
-    transitionDuration: duration,
-    reverseTransitionDuration: reverseDuration,
-    child: child,
-    transitionsBuilder: (context, animation, secondaryAnimation, child) {
-      if (MediaQuery.disableAnimationsOf(context)) {
-        return child;
-      }
-      return FadeTransition(
-        opacity: animation.drive(_nyroFadeCurveTween),
-        child: child,
-      );
-    },
-  );
 }

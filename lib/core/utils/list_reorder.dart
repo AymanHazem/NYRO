@@ -42,6 +42,7 @@ List<T> reorderList<T>(List<T> items, int oldIndex, int newIndex) {
 
 /// Splits [items] into contiguous chunks of at most [chunkSize] elements.
 Iterable<List<T>> chunked<T>(List<T> items, int chunkSize) sync* {
+  RangeError.checkValueInInterval(chunkSize, 1, 1 << 30, 'chunkSize');
   for (var i = 0; i < items.length; i += chunkSize) {
     final end = (i + chunkSize).clamp(0, items.length);
     yield items.sublist(i, end);

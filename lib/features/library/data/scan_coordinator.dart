@@ -1,7 +1,6 @@
 import 'dart:async';
 
 import '../../../core/constants/app_constants.dart';
-import '../../../core/database/daos/library_dao.dart';
 import '../../../core/errors/app_failure.dart';
 import '../../../core/logging/app_logger.dart';
 import '../../../core/platform/media_store_channel.dart';
@@ -70,14 +69,24 @@ class ScanCoordinator {
 
   void startObservingChanges() {
     if (_observerSub != null || _disposed) return;
-    _observerSub = _mediaStoreClient.watchMediaStoreChanges().listen((_) {
-      _debounceTimer?.cancel();
-      _debounceTimer = Timer(AppConstants.mediaObserverDebounce, () {
-        if (!_disposed) {
-          unawaited(scanLibrary(silentIfNoPermission: true));
-        }
-      });
-    });
+    _observerSub = _mediaStoreClient.watchMediaStoreChanges().listen(
+      (_) {
+        _debounceTimer?.cancel();
+        _debounceTimer = Timer(AppConstants.mediaObserverDebounce, () {
+          if (!_disposed) {
+            unawaited(scanLibrary(silentIfNoPermission: true));
+          }
+        });
+      },
+      onError: (Object error, StackTrace stackTrace) {
+        AppLogger.error(
+          'ScanCoordinator',
+          'MediaStore change observer stream error',
+          error,
+          stackTrace,
+        );
+      },
+    );
   }
 
   /// Runs a full MediaStore scan and reconciliation.
@@ -165,12 +174,8 @@ class ScanCoordinator {
           if (_disposed) return _currentState;
 
           if (page.items.isNotEmpty) {
-            final inputs = [
-              for (final dto in page.items) _dtoToUpsertInput(dto),
-            ];
-
             final upsertedIds = await _libraryRepository.upsertScannedBatch(
-              inputs,
+              page.items,
             );
             observedTrackIds.addAll(upsertedIds);
             scannedSoFar += upsertedIds.length;
@@ -237,24 +242,6 @@ class ScanCoordinator {
       );
       return _currentState;
     }
-  }
-
-  static UpsertTrackInput _dtoToUpsertInput(MediaStoreTrackDto dto) {
-    return UpsertTrackInput(
-      volumeName: dto.volumeName,
-      mediaStoreId: dto.mediaStoreId,
-      contentUri: dto.contentUri,
-      title: dto.title,
-      artist: dto.artist,
-      album: dto.album,
-      durationMs: dto.durationMs,
-      mimeType: dto.mimeType,
-      sizeBytes: dto.sizeBytes,
-      dateAddedSeconds: dto.dateAddedSeconds,
-      dateModifiedSeconds: dto.dateModifiedSeconds,
-      albumId: dto.albumId,
-      relativePath: dto.relativePath,
-    );
   }
 
   void _emit(ScanProgressState next) {

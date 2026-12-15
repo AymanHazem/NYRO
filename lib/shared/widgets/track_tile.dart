@@ -39,30 +39,42 @@ class TrackTile extends StatelessWidget {
   final VoidCallback? onMorePressed;
   final Widget? trailing;
 
+  Widget? _resolveTrailing(NyroDesignTokens tokens) {
+    if (trailing != null) return trailing;
+    if (isReorderMode &&
+        !isMultiSelect &&
+        (onMoveUp != null || onMoveDown != null)) {
+      return TrackReorderButtons(onMoveUp: onMoveUp, onMoveDown: onMoveDown);
+    }
+    if (!isMultiSelect && !isReorderMode && onMorePressed != null) {
+      return IconButton(
+        onPressed: onMorePressed,
+        style: NyroTheme.compactIconButtonStyle,
+        icon: Icon(
+          Icons.more_vert_rounded,
+          size: 20,
+          color: tokens.inkSecondary,
+        ),
+        tooltip: 'Track options',
+      );
+    }
+    return null;
+  }
+
   @override
   Widget build(BuildContext context) {
     final tokens = context.nyro;
     final textTheme = Theme.of(context).textTheme;
     final ambientDirection = Directionality.of(context);
     final unavailable = !track.isAvailable;
-    final canDirectDrag = reorderIndex != null && !isMultiSelect;
-    final showReorderButtons =
-        trailing == null &&
-        isReorderMode &&
-        !isMultiSelect &&
-        (onMoveUp != null || onMoveDown != null);
-    final hasTrailingControl =
-        trailing != null ||
-        showReorderButtons ||
-        (!isMultiSelect && !isReorderMode && onMorePressed != null);
-
+    final effectiveTrailing = _resolveTrailing(tokens);
     final backgroundColor = isSelected
         ? tokens.accentTint
         : isCurrent
         ? tokens.accentRowTint
         : Colors.transparent;
 
-    final hasDuration = track.durationMs != null && track.durationMs! > 0;
+    final hasDuration = track.hasDuration;
 
     final songMetadataBlock = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -175,9 +187,10 @@ class TrackTile extends StatelessWidget {
       ],
     );
 
-    if (canDirectDrag) {
+    final dragIndex = reorderIndex;
+    if (dragIndex != null && !isMultiSelect) {
       dragContent = ReorderableDelayedDragStartListener(
-        index: reorderIndex!,
+        index: dragIndex,
         child: dragContent,
       );
     }
@@ -189,7 +202,6 @@ class TrackTile extends StatelessWidget {
 
     return Semantics(
       checked: isMultiSelect ? isSelected : null,
-      selected: isMultiSelect ? isSelected : null,
       customSemanticsActions: customSemanticsActions.isEmpty
           ? null
           : customSemanticsActions,
@@ -222,7 +234,9 @@ class TrackTile extends StatelessWidget {
                   padding: EdgeInsetsDirectional.fromSTEB(
                     NyroSpacing.md,
                     10,
-                    hasTrailingControl ? NyroSpacing.xxs : NyroSpacing.md,
+                    effectiveTrailing != null
+                        ? NyroSpacing.xxs
+                        : NyroSpacing.md,
                     10,
                   ),
                   child: Row(
@@ -245,26 +259,7 @@ class TrackTile extends StatelessWidget {
                         const SizedBox(width: NyroSpacing.xxs),
                       ],
                       Expanded(child: dragContent),
-                      if (trailing != null)
-                        trailing!
-                      else if (showReorderButtons)
-                        TrackReorderButtons(
-                          onMoveUp: onMoveUp,
-                          onMoveDown: onMoveDown,
-                        )
-                      else if (!isMultiSelect &&
-                          !isReorderMode &&
-                          onMorePressed != null)
-                        IconButton(
-                          onPressed: onMorePressed,
-                          style: NyroTheme.compactIconButtonStyle,
-                          icon: Icon(
-                            Icons.more_vert_rounded,
-                            size: 20,
-                            color: tokens.inkSecondary,
-                          ),
-                          tooltip: 'Track options',
-                        ),
+                      ?effectiveTrailing,
                     ],
                   ),
                 ),
@@ -287,7 +282,7 @@ class TrackTile extends StatelessWidget {
   }
 }
 
-/// Accessible single-pointer up/down reorder buttons shared by TrackTile and QueueSheet.
+/// Accessible single-pointer up/down reorder buttons for reorderable track rows.
 class TrackReorderButtons extends StatelessWidget {
   const TrackReorderButtons({
     super.key,

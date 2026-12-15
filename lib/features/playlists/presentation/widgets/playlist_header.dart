@@ -64,6 +64,8 @@ class PlaylistHeader extends StatelessWidget {
                       playlistName,
                       fallback: Directionality.of(context),
                     ),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
                     style: textTheme.titleLarge,
                   ),
                   const SizedBox(height: NyroSpacing.xxs),

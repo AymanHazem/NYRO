@@ -56,23 +56,25 @@ class _ArtworkThumbnailState extends ConsumerState<ArtworkThumbnail> {
     }
   }
 
+  void _setBytes(Uint8List? next, {required bool isInit}) {
+    if (next == _bytes) return;
+    if (isInit) {
+      _bytes = next;
+    } else {
+      setState(() => _bytes = next);
+    }
+  }
+
   void _loadIfNeeded({required bool isInit}) {
     final uri = widget.contentUri;
     if (uri == null || uri.isEmpty) {
       _loadedKey = null;
-      if (_bytes != null) {
-        if (isInit) {
-          _bytes = null;
-        } else {
-          setState(() => _bytes = null);
-        }
-      }
+      _setBytes(null, isInit: isInit);
       return;
     }
 
-    final effectiveAlbumId = (widget.albumId != null && widget.albumId! > 0)
-        ? widget.albumId
-        : null;
+    final albumId = widget.albumId;
+    final effectiveAlbumId = albumId != null && albumId > 0 ? albumId : null;
     final key = (uri, effectiveAlbumId, widget.decodeSize);
     if (_loadedKey == key) return;
     _loadedKey = key;
@@ -83,14 +85,14 @@ class _ArtworkThumbnailState extends ConsumerState<ArtworkThumbnail> {
       albumId: effectiveAlbumId,
       size: widget.decodeSize,
     );
-    if (cached != null) {
-      if (isInit) {
-        _bytes = cached;
-      } else if (cached != _bytes) {
-        setState(() => _bytes = cached);
-      }
+    if (cached != null ||
+        client.isAlbumArtCached(contentUri: uri, size: widget.decodeSize)) {
+      _setBytes(cached, isInit: isInit);
       return;
     }
+
+    // Clear stale artwork from any previous URI while the new thumbnail loads.
+    _setBytes(null, isInit: isInit);
 
     client
         .loadAlbumArt(
@@ -100,10 +102,9 @@ class _ArtworkThumbnailState extends ConsumerState<ArtworkThumbnail> {
         )
         .then((bytes) {
           if (!mounted || _loadedKey != key) return;
-          if (bytes != _bytes) {
-            setState(() => _bytes = bytes);
-          }
-        });
+          _setBytes(bytes, isInit: false);
+        })
+        .catchError((Object _) {});
   }
 
   @override

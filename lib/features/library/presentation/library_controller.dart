@@ -13,6 +13,8 @@ import 'permission_controller.dart';
 export '../domain/library_sort_mode.dart';
 export 'permission_controller.dart';
 
+enum TrackListMode { browse, reorder, multiSelect }
+
 /// Optional preloaded library sort mode from app bootstrap so cold launches
 /// render the persisted sort order immediately on frame 1 without flicker.
 final initialLibrarySortModeProvider = Provider<LibrarySortMode?>((ref) {
@@ -22,26 +24,25 @@ final initialLibrarySortModeProvider = Provider<LibrarySortMode?>((ref) {
 class LibraryUiState {
   const LibraryUiState({
     this.sortMode = LibrarySortMode.recentlyAdded,
-    this.isMultiSelect = false,
-    this.isReorderMode = false,
+    this.mode = TrackListMode.browse,
     this.selectedTrackIds = const {},
   });
 
   final LibrarySortMode sortMode;
-  final bool isMultiSelect;
-  final bool isReorderMode;
+  final TrackListMode mode;
   final Set<int> selectedTrackIds;
+
+  bool get isMultiSelect => mode == TrackListMode.multiSelect;
+  bool get isReorderMode => mode == TrackListMode.reorder;
 
   LibraryUiState copyWith({
     LibrarySortMode? sortMode,
-    bool? isMultiSelect,
-    bool? isReorderMode,
+    TrackListMode? mode,
     Set<int>? selectedTrackIds,
   }) {
     return LibraryUiState(
       sortMode: sortMode ?? this.sortMode,
-      isMultiSelect: isMultiSelect ?? this.isMultiSelect,
-      isReorderMode: isReorderMode ?? this.isReorderMode,
+      mode: mode ?? this.mode,
       selectedTrackIds: selectedTrackIds ?? this.selectedTrackIds,
     );
   }
@@ -78,23 +79,21 @@ class LibraryController extends Notifier<LibraryUiState> {
 
   void enterMultiSelect([int? initialTrackId]) {
     state = state.copyWith(
-      isMultiSelect: true,
-      isReorderMode: false,
+      mode: TrackListMode.multiSelect,
       selectedTrackIds: initialTrackId == null ? const {} : {initialTrackId},
     );
   }
 
   void toggleReorderMode() {
     state = state.copyWith(
-      isReorderMode: !state.isReorderMode,
-      isMultiSelect: false,
+      mode: state.isReorderMode ? TrackListMode.browse : TrackListMode.reorder,
       selectedTrackIds: const {},
     );
   }
 
   void exitReorderMode() {
     if (!state.isReorderMode) return;
-    state = state.copyWith(isReorderMode: false);
+    state = state.copyWith(mode: TrackListMode.browse);
   }
 
   void toggleTrackSelection(int trackId) {
@@ -107,13 +106,16 @@ class LibraryController extends Notifier<LibraryUiState> {
 
   void selectAll(List<Track> tracks) {
     state = state.copyWith(
-      isMultiSelect: true,
+      mode: TrackListMode.multiSelect,
       selectedTrackIds: {for (final t in tracks) t.id},
     );
   }
 
   void exitMultiSelect() {
-    state = state.copyWith(isMultiSelect: false, selectedTrackIds: const {});
+    state = state.copyWith(
+      mode: TrackListMode.browse,
+      selectedTrackIds: const {},
+    );
   }
 
   Future<int> addSelectedToQueue(List<Track> visibleTracks) async {
@@ -167,7 +169,7 @@ class LibraryController extends Notifier<LibraryUiState> {
     await _reconcileActiveLibraryQueue();
   }
 
-  /// Manually includes or excludes a short (< 2 min) track in the library.
+  /// Manually includes or excludes a duration-filtered track in the library.
   Future<void> setTrackUserIncluded(int trackId, bool included) async {
     await ref
         .read(libraryRepositoryProvider)
@@ -198,16 +200,16 @@ class LibraryController extends Notifier<LibraryUiState> {
   }
 
   Future<void> _reconcileActiveLibraryQueue() async {
+    final handler = ref.read(playbackHandlerProvider);
+    if (!handler.isActiveSource(PlaybackContextType.library)) return;
     final updated = await ref
         .read(libraryRepositoryProvider)
         .getOrderedTracks();
     if (!ref.mounted) return;
-    await ref
-        .read(playbackHandlerProvider)
-        .reconcileActiveSource(
-          sourceType: PlaybackContextType.library,
-          updatedTracks: sortLibraryTracks(updated, state.sortMode),
-        );
+    await handler.reconcileActiveSource(
+      sourceType: PlaybackContextType.library,
+      updatedTracks: sortLibraryTracks(updated, state.sortMode),
+    );
   }
 
   /// Deletes the audio file from Android device storage and removes it from
@@ -225,22 +227,6 @@ class LibraryController extends Notifier<LibraryUiState> {
       await ref.read(playbackHandlerProvider).removeTrackById(track.id);
     }
     return result;
-  }
-
-  Future<bool> shareTrack(Track track) {
-    return ref
-        .read(mediaStoreClientProvider)
-        .shareAudioTrack(
-          contentUri: track.contentUri,
-          title: track.displayTitle,
-          mimeType: track.mimeType,
-        );
-  }
-
-  Future<RingtoneResult> setTrackAsRingtone(Track track) {
-    return ref
-        .read(mediaStoreClientProvider)
-        .setAsRingtone(contentUri: track.contentUri);
   }
 
   Future<void> playFromLibrary(

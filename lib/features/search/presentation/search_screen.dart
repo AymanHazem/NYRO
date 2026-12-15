@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../app/providers.dart';
@@ -38,6 +39,10 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
   Timer? _debounce;
   String _debouncedQuery = '';
   _SearchScope _scope = _SearchScope.all;
+  List<Track>? _lastRawResults;
+  _SearchScope? _lastScope;
+  String? _lastFilterQuery;
+  List<Track> _cachedScopedResults = const [];
 
   @override
   void dispose() {
@@ -55,6 +60,14 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
     });
   }
 
+  void _onQuerySubmitted(String value) {
+    _debounce?.cancel();
+    final trimmed = value.trim();
+    if (_debouncedQuery != trimmed) {
+      setState(() => _debouncedQuery = trimmed);
+    }
+  }
+
   void _clearQuery() {
     _debounce?.cancel();
     _controller.clear();
@@ -64,9 +77,19 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
   }
 
   List<Track> _filterByScope(List<Track> tracks, String query) {
-    if (query.isEmpty || _scope == _SearchScope.all) return tracks;
+    if (identical(tracks, _lastRawResults) &&
+        _scope == _lastScope &&
+        query == _lastFilterQuery) {
+      return _cachedScopedResults;
+    }
+    _lastRawResults = tracks;
+    _lastScope = _scope;
+    _lastFilterQuery = query;
+    if (query.isEmpty || _scope == _SearchScope.all) {
+      return _cachedScopedResults = tracks;
+    }
     final lower = query.toLowerCase();
-    return tracks.where((t) {
+    return _cachedScopedResults = tracks.where((t) {
       return switch (_scope) {
         _SearchScope.title => (t.title ?? '').toLowerCase().contains(lower),
         _SearchScope.artist => (t.artist ?? '').toLowerCase().contains(lower),
@@ -101,6 +124,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                   fallback: Directionality.of(context),
                 ),
                 onChanged: _onQueryChanged,
+                onSubmitted: _onQuerySubmitted,
                 textInputAction: TextInputAction.search,
                 decoration: InputDecoration(
                   hintText: 'Search tracks, artists, albums',
@@ -203,6 +227,10 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                                 bottom: NyroLayout.listBottomClearance,
                               ),
                               onTrackTap: (track) {
+                                if (activePlayback.trackId == track.id) {
+                                  context.push('/player');
+                                  return;
+                                }
                                 ref
                                     .read(playbackHandlerProvider)
                                     .playFromSource(

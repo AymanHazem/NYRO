@@ -15,6 +15,23 @@ class MediaStoreQuery(private val context: Context) {
         private const val TAG = "NyroMediaStoreQuery"
         private const val MAX_LIMIT = 500
         const val LEGACY_EXTERNAL_VOLUME = "external"
+
+        private val AUDIO_PROJECTION: Array<String> = buildList {
+            add(MediaStore.Audio.Media._ID)
+            add(MediaStore.Audio.Media.DISPLAY_NAME)
+            add(MediaStore.Audio.Media.TITLE)
+            add(MediaStore.Audio.Media.ARTIST)
+            add(MediaStore.Audio.Media.ALBUM)
+            add(MediaStore.Audio.Media.DURATION)
+            add(MediaStore.Audio.Media.MIME_TYPE)
+            add(MediaStore.Audio.Media.SIZE)
+            add(MediaStore.Audio.Media.DATE_ADDED)
+            add(MediaStore.Audio.Media.DATE_MODIFIED)
+            add(MediaStore.Audio.Media.ALBUM_ID)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                add(MediaStore.Audio.Media.RELATIVE_PATH)
+            }
+        }.toTypedArray()
     }
 
     fun getExternalAudioVolumes(): List<String> {
@@ -24,12 +41,7 @@ class MediaStoreQuery(private val context: Context) {
                 return volumes.sorted()
             }
         }
-        val fallbackVolume = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            MediaStore.VOLUME_EXTERNAL
-        } else {
-            LEGACY_EXTERNAL_VOLUME
-        }
-        return listOf(fallbackVolume)
+        return listOf(LEGACY_EXTERNAL_VOLUME)
     }
 
     fun getMediaStoreChangeToken(): String? {
@@ -54,70 +66,14 @@ class MediaStoreQuery(private val context: Context) {
     ): Map<String, Any?> {
         val limit = requestedLimit.coerceIn(1, MAX_LIMIT)
         val collectionUri = collectionUriForVolume(volumeName)
-
-        val projection = buildList {
-            add(MediaStore.Audio.Media._ID)
-            add(MediaStore.Audio.Media.DISPLAY_NAME)
-            add(MediaStore.Audio.Media.TITLE)
-            add(MediaStore.Audio.Media.ARTIST)
-            add(MediaStore.Audio.Media.ALBUM)
-            add(MediaStore.Audio.Media.DURATION)
-            add(MediaStore.Audio.Media.MIME_TYPE)
-            add(MediaStore.Audio.Media.SIZE)
-            add(MediaStore.Audio.Media.DATE_ADDED)
-            add(MediaStore.Audio.Media.DATE_MODIFIED)
-            add(MediaStore.Audio.Media.ALBUM_ID)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                add(MediaStore.Audio.Media.RELATIVE_PATH)
-            }
-        }.toTypedArray()
-
-        val selection = "${MediaStore.Audio.Media._ID} > ?"
-        val selectionArgs = arrayOf(afterId.toString())
-
         val items = ArrayList<Map<String, Any?>>(limit)
         var hasMore = false
         var lastId = afterId
 
-        val cursor: Cursor? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            val queryArgs = Bundle().apply {
-                putString(ContentResolver.QUERY_ARG_SQL_SELECTION, selection)
-                putStringArray(ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS, selectionArgs)
-                putStringArray(
-                    ContentResolver.QUERY_ARG_SORT_COLUMNS,
-                    arrayOf(MediaStore.Audio.Media._ID),
-                )
-                putInt(
-                    ContentResolver.QUERY_ARG_SORT_DIRECTION,
-                    ContentResolver.QUERY_SORT_DIRECTION_ASCENDING,
-                )
-                putInt(ContentResolver.QUERY_ARG_LIMIT, limit + 1)
-            }
-            context.contentResolver.query(collectionUri, projection, queryArgs, null)
-        } else {
-            val baseSort = "${MediaStore.Audio.Media._ID} ASC"
-            try {
-                context.contentResolver.query(
-                    collectionUri,
-                    projection,
-                    selection,
-                    selectionArgs,
-                    "$baseSort LIMIT ${limit + 1}",
-                )
-            } catch (_: IllegalArgumentException) {
-                // Some patched Android 10 MediaProviders reject inline LIMIT in sortOrder.
-                context.contentResolver.query(
-                    collectionUri,
-                    projection,
-                    selection,
-                    selectionArgs,
-                    baseSort,
-                )
-            }
-        }
-
-        cursor?.use { c ->
+        openTracksCursor(collectionUri, afterId, limit)?.use { c ->
             val idIdx = c.getColumnIndex(MediaStore.Audio.Media._ID)
+            if (idIdx < 0) return@use
+
             val displayNameIdx = c.getColumnIndex(MediaStore.Audio.Media.DISPLAY_NAME)
             val titleIdx = c.getColumnIndex(MediaStore.Audio.Media.TITLE)
             val artistIdx = c.getColumnIndex(MediaStore.Audio.Media.ARTIST)
@@ -140,7 +96,7 @@ class MediaStoreQuery(private val context: Context) {
                     break
                 }
 
-                if (idIdx < 0 || c.isNull(idIdx)) {
+                if (c.isNull(idIdx)) {
                     Log.d(TAG, "Skipping MediaStore row with missing _ID")
                     continue
                 }
@@ -184,6 +140,48 @@ class MediaStoreQuery(private val context: Context) {
         )
     }
 
+    private fun openTracksCursor(collectionUri: Uri, afterId: Long, limit: Int): Cursor? {
+        val selection = "${MediaStore.Audio.Media._ID} > ?"
+        val selectionArgs = arrayOf(afterId.toString())
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val queryArgs = Bundle().apply {
+                putString(ContentResolver.QUERY_ARG_SQL_SELECTION, selection)
+                putStringArray(ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS, selectionArgs)
+                putStringArray(
+                    ContentResolver.QUERY_ARG_SORT_COLUMNS,
+                    arrayOf(MediaStore.Audio.Media._ID),
+                )
+                putInt(
+                    ContentResolver.QUERY_ARG_SORT_DIRECTION,
+                    ContentResolver.QUERY_SORT_DIRECTION_ASCENDING,
+                )
+                putInt(ContentResolver.QUERY_ARG_LIMIT, limit + 1)
+            }
+            return context.contentResolver.query(collectionUri, AUDIO_PROJECTION, queryArgs, null)
+        }
+
+        val baseSort = "${MediaStore.Audio.Media._ID} ASC"
+        return try {
+            context.contentResolver.query(
+                collectionUri,
+                AUDIO_PROJECTION,
+                selection,
+                selectionArgs,
+                "$baseSort LIMIT ${limit + 1}",
+            )
+        } catch (_: IllegalArgumentException) {
+            // Some patched Android 10 MediaProviders reject inline LIMIT in sortOrder.
+            context.contentResolver.query(
+                collectionUri,
+                AUDIO_PROJECTION,
+                selection,
+                selectionArgs,
+                baseSort,
+            )
+        }
+    }
+
     private fun collectionUriForVolume(volumeName: String): Uri {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && volumeName.isNotBlank()) {
             MediaStore.Audio.Media.getContentUri(volumeName)
@@ -211,8 +209,7 @@ class MediaStoreQuery(private val context: Context) {
     }
 
     private fun normalizeTitle(rawTitle: String?, displayName: String?): String? {
-        val cleaned = cleanUnknownTag(rawTitle)
-        if (!cleaned.isNullOrBlank()) return cleaned
+        cleanUnknownTag(rawTitle)?.let { return it }
         if (displayName.isNullOrBlank()) return null
         val dotIndex = displayName.lastIndexOf('.')
         return if (dotIndex > 0) displayName.substring(0, dotIndex).trim() else displayName

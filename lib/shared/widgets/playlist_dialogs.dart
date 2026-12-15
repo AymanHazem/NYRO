@@ -10,6 +10,7 @@ Future<Playlist?> showCreatePlaylistDialog({
   required BuildContext context,
   required WidgetRef ref,
 }) {
+  final container = ProviderScope.containerOf(context, listen: false);
   return showDialog<Playlist>(
     context: context,
     builder: (_) => NyroTextInputDialog<Playlist>(
@@ -20,7 +21,7 @@ Future<Playlist?> showCreatePlaylistDialog({
       emptyErrorText: 'Enter a playlist name.',
       genericErrorText: 'Could not save playlist. Try again.',
       onSubmit: (name) =>
-          ref.read(playlistCommandsProvider).createPlaylist(name),
+          container.read(playlistCommandsProvider).createPlaylist(name),
     ),
   );
 }
@@ -30,6 +31,7 @@ Future<bool?> showRenamePlaylistDialog({
   required WidgetRef ref,
   required Playlist playlist,
 }) {
+  final container = ProviderScope.containerOf(context, listen: false);
   return showDialog<bool>(
     context: context,
     builder: (_) => NyroTextInputDialog<bool>(
@@ -41,7 +43,7 @@ Future<bool?> showRenamePlaylistDialog({
       emptyErrorText: 'Enter a playlist name.',
       genericErrorText: 'Could not save playlist. Try again.',
       onSubmit: (name) async {
-        await ref
+        await container
             .read(playlistCommandsProvider)
             .renamePlaylist(playlist.id, name);
         return true;
@@ -55,6 +57,7 @@ Future<bool> showDeletePlaylistDialog({
   required WidgetRef ref,
   required Playlist playlist,
 }) async {
+  final container = ProviderScope.containerOf(context, listen: false);
   final confirmed = await showDialog<bool>(
     context: context,
     builder: (dialogContext) {
@@ -82,7 +85,7 @@ Future<bool> showDeletePlaylistDialog({
   );
 
   if (confirmed == true) {
-    await ref.read(playlistCommandsProvider).deletePlaylist(playlist.id);
+    await container.read(playlistCommandsProvider).deletePlaylist(playlist.id);
     return true;
   }
   return false;

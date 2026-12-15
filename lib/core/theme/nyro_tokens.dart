@@ -232,6 +232,7 @@ class NyroDesignTokens extends ThemeExtension<NyroDesignTokens> {
 }
 
 extension NyroThemeContext on BuildContext {
-  NyroDesignTokens get nyro =>
-      Theme.of(this).extension<NyroDesignTokens>() ?? NyroDesignTokens.dark;
+  // NYRO is strictly dark-only; returning the const singleton directly avoids
+  // registering an InheritedWidget Theme dependency on every token read.
+  NyroDesignTokens get nyro => NyroDesignTokens.dark;
 }

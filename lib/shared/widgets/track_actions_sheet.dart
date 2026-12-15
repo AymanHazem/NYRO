@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -8,7 +10,6 @@ import '../../core/theme/nyro_tokens.dart';
 import '../../core/utils/formatters.dart';
 import '../../core/utils/text_direction_utils.dart';
 import '../../features/library/domain/track.dart';
-import '../../features/library/presentation/library_controller.dart';
 import 'add_to_playlist_sheet.dart';
 import 'artwork_thumbnail.dart';
 import 'nyro_feedback.dart';
@@ -21,10 +22,11 @@ Future<void> showTrackActionsSheet({
   required BuildContext context,
   required WidgetRef ref,
   required Track track,
-  VoidCallback? onExcludeFromLibrary,
-  VoidCallback? onRemoveFromPlaylist,
+  FutureOr<void> Function()? onExcludeFromLibrary,
+  FutureOr<void> Function()? onRemoveFromPlaylist,
 }) {
   ScaffoldMessenger.maybeOf(context)?.hideCurrentSnackBar();
+  final container = ProviderScope.containerOf(context, listen: false);
   return showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
@@ -53,7 +55,9 @@ Future<void> showTrackActionsSheet({
                     title: const Text('Add to queue'),
                     onTap: () async {
                       Navigator.pop(sheetContext);
-                      await ref.read(playbackHandlerProvider).addToQueue(track);
+                      await container
+                          .read(playbackHandlerProvider)
+                          .addToQueue(track);
                       if (context.mounted) {
                         showNyroSnackBar(
                           context,
@@ -91,9 +95,9 @@ Future<void> showTrackActionsSheet({
                     title: const Text('Set as ringtone'),
                     onTap: () async {
                       Navigator.pop(sheetContext);
-                      final result = await ref
-                          .read(libraryControllerProvider.notifier)
-                          .setTrackAsRingtone(track);
+                      final result = await container
+                          .read(mediaStoreClientProvider)
+                          .setAsRingtone(contentUri: track.contentUri);
                       if (!context.mounted) return;
                       final message = switch (result) {
                         RingtoneResult.success =>
@@ -111,9 +115,13 @@ Future<void> showTrackActionsSheet({
                     title: const Text('Share track'),
                     onTap: () async {
                       Navigator.pop(sheetContext);
-                      final shared = await ref
-                          .read(libraryControllerProvider.notifier)
-                          .shareTrack(track);
+                      final shared = await container
+                          .read(mediaStoreClientProvider)
+                          .shareAudioTrack(
+                            contentUri: track.contentUri,
+                            title: track.displayTitle,
+                            mimeType: track.mimeType,
+                          );
                       if (!shared && context.mounted) {
                         showNyroSnackBar(
                           context,
@@ -133,7 +141,7 @@ Future<void> showTrackActionsSheet({
                     ),
                     onTap: () {
                       Navigator.pop(sheetContext);
-                      onExcludeFromLibrary();
+                      unawaited(Future.sync(onExcludeFromLibrary));
                     },
                   ),
                 if (onRemoveFromPlaylist != null)
@@ -152,7 +160,7 @@ Future<void> showTrackActionsSheet({
                     ),
                     onTap: () {
                       Navigator.pop(sheetContext);
-                      onRemoveFromPlaylist();
+                      unawaited(Future.sync(onRemoveFromPlaylist));
                     },
                   ),
                 ListTile(
@@ -198,6 +206,7 @@ class _TrackSheetHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final tokens = context.nyro;
     final textTheme = Theme.of(context).textTheme;
     return Padding(
       padding: const EdgeInsets.fromLTRB(
@@ -212,7 +221,7 @@ class _TrackSheetHeader extends StatelessWidget {
             contentUri: track.contentUri,
             albumId: track.albumId,
             size: NyroLayout.trackArtworkSize,
-            borderRadius: NyroRadius.sm,
+            borderRadius: tokens.radiusSm,
           ),
           const SizedBox(width: NyroSpacing.sm),
           Expanded(
@@ -229,7 +238,7 @@ class _TrackSheetHeader extends StatelessWidget {
                   overflow: TextOverflow.ellipsis,
                   style: textTheme.titleMedium,
                 ),
-                if (track.durationMs != null && track.durationMs! > 0) ...[
+                if (track.hasDuration) ...[
                   const SizedBox(height: 2),
                   Align(
                     alignment: AlignmentDirectional.centerStart,
@@ -240,7 +249,7 @@ class _TrackSheetHeader extends StatelessWidget {
                       overflow: TextOverflow.ellipsis,
                       style: textTheme.labelSmall
                           ?.merge(NyroTheme.tabularStyle)
-                          .copyWith(color: context.nyro.inkMuted),
+                          .copyWith(color: tokens.inkMuted),
                     ),
                   ),
                 ],

@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:nyro/app/app_bootstrap.dart';
 import 'package:nyro/app/nyro_launch_intro.dart';
+import 'package:nyro/app/nyro_startup_host.dart';
 import 'package:nyro/core/database/app_database.dart';
 import 'package:nyro/core/theme/nyro_tokens.dart';
 import 'package:nyro/features/library/data/library_repository.dart';

@@ -7,7 +7,7 @@ import 'package:nyro/core/database/app_database.dart';
 import 'package:nyro/core/database/daos/library_dao.dart';
 import 'package:nyro/core/errors/app_failure.dart';
 import 'package:nyro/core/platform/media_store_channel.dart';
-import 'package:nyro/core/utils/formatters.dart';
+import 'package:nyro/core/utils/list_reorder.dart';
 import 'package:nyro/features/library/data/library_repository.dart';
 import 'package:nyro/features/library/data/scan_coordinator.dart';
 import 'package:nyro/features/library/domain/library_sort_mode.dart';

@@ -22,7 +22,9 @@ final appDatabaseProvider = Provider<AppDatabase>((ref) {
 });
 
 final mediaStoreClientProvider = Provider<MediaStoreClient>((ref) {
-  return MethodChannelMediaStoreClient();
+  throw UnimplementedError(
+    'mediaStoreClientProvider must be overridden at bootstrap.',
+  );
 });
 
 final libraryRepositoryProvider = Provider<LibraryRepository>((ref) {
@@ -36,12 +38,9 @@ final playlistRepositoryProvider = Provider<PlaylistRepository>((ref) {
 });
 
 final scanCoordinatorProvider = Provider<ScanCoordinator>((ref) {
-  final coordinator = ScanCoordinator(
-    mediaStoreClient: ref.watch(mediaStoreClientProvider),
-    libraryRepository: ref.watch(libraryRepositoryProvider),
+  throw UnimplementedError(
+    'scanCoordinatorProvider must be overridden at bootstrap.',
   );
-  ref.onDispose(coordinator.dispose);
-  return coordinator;
 });
 
 final playbackHandlerProvider = Provider<MusicAudioHandler>((ref) {

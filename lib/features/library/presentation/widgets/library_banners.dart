@@ -38,8 +38,8 @@ class PermissionGateView extends ConsumerWidget {
         onSecondaryAction: notifier.refreshStatus,
         isError: true,
       ),
-      AudioPermissionStatus.denied ||
-      AudioPermissionStatus.granted => EmptyStateView(
+      AudioPermissionStatus.granted => const SizedBox.shrink(),
+      AudioPermissionStatus.denied => EmptyStateView(
         icon: Icons.folder_off_outlined,
         title: 'Audio permission needed',
         message: 'NYRO cannot scan or play your local music without audio access. Grant permission to load your library.',

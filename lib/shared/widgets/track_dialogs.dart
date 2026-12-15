@@ -16,6 +16,7 @@ Future<void> showRenameTrackDialog({
   required WidgetRef ref,
   required Track track,
 }) async {
+  final container = ProviderScope.containerOf(context, listen: false);
   final updated = await showDialog<Track?>(
     context: context,
     builder: (_) => NyroTextInputDialog<Track?>(
@@ -26,8 +27,9 @@ Future<void> showRenameTrackDialog({
       emptyErrorText: 'Track name cannot be empty.',
       genericErrorText: 'Could not rename track. Try again.',
       textCapitalization: TextCapitalization.sentences,
-      onSubmit: (name) =>
-          ref.read(libraryControllerProvider.notifier).renameTrack(track, name),
+      onSubmit: (name) => container
+          .read(libraryControllerProvider.notifier)
+          .renameTrack(track, name),
     ),
   );
   if (updated != null && context.mounted) {
@@ -42,6 +44,7 @@ Future<void> showDeleteTrackDialog({
   required WidgetRef ref,
   required Track track,
 }) async {
+  final container = ProviderScope.containerOf(context, listen: false);
   final choice = await showDialog<_DeleteChoice>(
     context: context,
     builder: (dialogContext) {
@@ -100,7 +103,7 @@ Future<void> showDeleteTrackDialog({
   );
 
   if (choice == null) return;
-  final controller = ref.read(libraryControllerProvider.notifier);
+  final controller = container.read(libraryControllerProvider.notifier);
 
   switch (choice) {
     case _DeleteChoice.libraryOnly:
@@ -240,8 +243,8 @@ Future<void> showTrackDetailsSheet({
                   tabular: true,
                 ),
                 _DetailRow(label: 'Volume', value: track.volumeName),
-                if (track.relativePath != null)
-                  _DetailRow(label: 'Folder', value: track.relativePath!),
+                if (track.relativePath case final path? when path.isNotEmpty)
+                  _DetailRow(label: 'Folder', value: path),
                 _DetailRow(
                   label: 'Status',
                   value: track.isAvailable

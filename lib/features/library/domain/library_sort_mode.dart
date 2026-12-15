@@ -21,11 +21,12 @@ List<Track> sortLibraryTracks(List<Track> tracks, LibrarySortMode sortMode) {
   return switch (sortMode) {
     LibrarySortMode.manual => tracks,
     LibrarySortMode.title =>
-      List<Track>.of(tracks)..sort(
-        (a, b) => a.displayTitle.toLowerCase().compareTo(
+      List<Track>.of(tracks)..sort((a, b) {
+        final cmp = a.displayTitle.toLowerCase().compareTo(
           b.displayTitle.toLowerCase(),
-        ),
-      ),
+        );
+        return cmp != 0 ? cmp : a.id.compareTo(b.id);
+      }),
     LibrarySortMode.recentlyAdded =>
       List<Track>.of(tracks)..sort((a, b) {
         final bAdded = b.dateAddedSeconds ?? 0;

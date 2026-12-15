@@ -60,9 +60,15 @@ class _NyroStartupHostState extends State<NyroStartupHost> {
     }
     return ProviderScope(
       overrides: [
-        appDatabaseProvider.overrideWithValue(bootstrap.database),
+        appDatabaseProvider.overrideWith((ref) {
+          ref.onDispose(bootstrap.database.close);
+          return bootstrap.database;
+        }),
         mediaStoreClientProvider.overrideWithValue(bootstrap.mediaStoreClient),
-        playbackHandlerProvider.overrideWithValue(bootstrap.playbackHandler),
+        playbackHandlerProvider.overrideWith((ref) {
+          ref.onDispose(bootstrap.playbackHandler.disposeHandler);
+          return bootstrap.playbackHandler;
+        }),
         scanCoordinatorProvider.overrideWith((ref) {
           ref.onDispose(bootstrap.scanCoordinator.dispose);
           return bootstrap.scanCoordinator;
@@ -105,10 +111,7 @@ class _NyroStartupHostState extends State<NyroStartupHost> {
           if (!_introDismissed)
             NyroLaunchIntro(
               isAppMounted: bootstrap != null,
-              onDismissed: () {
-                if (!mounted) return;
-                setState(() => _introDismissed = true);
-              },
+              onDismissed: () => setState(() => _introDismissed = true),
             ),
         ],
       );

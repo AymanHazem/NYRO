@@ -15,18 +15,24 @@ import io.flutter.plugin.common.MethodChannel
 
 class AudioPermissionHandler(private val appContext: Context) {
     companion object {
-        private const val PREFS_NAME = "nyro_permissions"
+        const val PREFS_NAME = "nyro_permissions"
         private const val KEY_HAS_REQUESTED = "has_requested_audio_permission"
         private const val KEY_HAS_REQUESTED_NOTIFICATIONS = "has_requested_notification_permission"
     }
+
+    private enum class RequestKind { AUDIO, NOTIFICATION }
+
+    private class PendingRequest(
+        val kind: RequestKind,
+        val result: MethodChannel.Result,
+    )
 
     private val prefs by lazy {
         appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     }
 
     private var permissionsLauncher: ActivityResultLauncher<Array<String>>? = null
-    private var pendingAudioResult: MethodChannel.Result? = null
-    private var pendingNotificationResult: MethodChannel.Result? = null
+    private var pendingRequest: PendingRequest? = null
 
     fun attachLauncher(launcher: ActivityResultLauncher<Array<String>>?) {
         permissionsLauncher = launcher
@@ -34,13 +40,11 @@ class AudioPermissionHandler(private val appContext: Context) {
 
     fun detachActivity() {
         permissionsLauncher = null
-        pendingAudioResult?.let {
-            pendingAudioResult = null
-            it.success(getStatus(null))
-        }
-        pendingNotificationResult?.let {
-            pendingNotificationResult = null
-            it.success(false)
+        val active = pendingRequest ?: return
+        pendingRequest = null
+        when (active.kind) {
+            RequestKind.AUDIO -> active.result.success(getStatus(null))
+            RequestKind.NOTIFICATION -> active.result.success(false)
         }
     }
 
@@ -84,7 +88,7 @@ class AudioPermissionHandler(private val appContext: Context) {
             return
         }
 
-        if (pendingAudioResult != null || pendingNotificationResult != null) {
+        if (pendingRequest != null) {
             result.error(
                 "PERMISSION_REQUEST_IN_PROGRESS",
                 "An audio permission request is already in progress.",
@@ -101,19 +105,18 @@ class AudioPermissionHandler(private val appContext: Context) {
             permissionsToRequest.add(Manifest.permission.POST_NOTIFICATIONS)
         }
 
-        prefs.edit().apply {
-            putBoolean(KEY_HAS_REQUESTED, true)
-            if (shouldRequestNotifications) {
-                putBoolean(KEY_HAS_REQUESTED_NOTIFICATIONS, true)
-            }
-            apply()
-        }
-
-        pendingAudioResult = result
+        pendingRequest = PendingRequest(RequestKind.AUDIO, result)
         try {
             launcher.launch(permissionsToRequest.toTypedArray())
+            prefs.edit().apply {
+                putBoolean(KEY_HAS_REQUESTED, true)
+                if (shouldRequestNotifications) {
+                    putBoolean(KEY_HAS_REQUESTED_NOTIFICATIONS, true)
+                }
+                apply()
+            }
         } catch (e: Exception) {
-            pendingAudioResult = null
+            pendingRequest = null
             result.error("PERMISSION_ERROR", e.message ?: "Unable to request permission.", null)
         }
     }
@@ -139,36 +142,36 @@ class AudioPermissionHandler(private val appContext: Context) {
         }
 
         val launcher = permissionsLauncher
-        if (activity == null || launcher == null || pendingAudioResult != null || pendingNotificationResult != null) {
+        if (activity == null || launcher == null || pendingRequest != null) {
             result.success(false)
             return
         }
 
-        prefs.edit().putBoolean(KEY_HAS_REQUESTED_NOTIFICATIONS, true).apply()
-        pendingNotificationResult = result
+        pendingRequest = PendingRequest(RequestKind.NOTIFICATION, result)
         try {
             launcher.launch(arrayOf(Manifest.permission.POST_NOTIFICATIONS))
+            prefs.edit().putBoolean(KEY_HAS_REQUESTED_NOTIFICATIONS, true).apply()
         } catch (_: Exception) {
-            pendingNotificationResult = null
+            pendingRequest = null
             result.success(false)
         }
     }
 
     fun onPermissionsResult(activity: Activity?, grants: Map<String, Boolean>) {
-        pendingNotificationResult?.let { callback ->
-            pendingNotificationResult = null
-            val granted = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
-                grants[Manifest.permission.POST_NOTIFICATIONS] == true ||
-                isGranted(Manifest.permission.POST_NOTIFICATIONS)
-            callback.success(granted)
-            return
-        }
+        val active = pendingRequest ?: return
+        pendingRequest = null
+        when (active.kind) {
+            RequestKind.NOTIFICATION -> {
+                val granted = grants[Manifest.permission.POST_NOTIFICATIONS] == true ||
+                    isGranted(Manifest.permission.POST_NOTIFICATIONS)
+                active.result.success(granted)
+            }
 
-        pendingAudioResult?.let { callback ->
-            pendingAudioResult = null
-            val permission = requiredPermission()
-            val granted = grants[permission] == true || isGranted(permission)
-            callback.success(if (granted) "granted" else getStatus(activity))
+            RequestKind.AUDIO -> {
+                val permission = requiredPermission()
+                val granted = grants[permission] == true || isGranted(permission)
+                active.result.success(if (granted) "granted" else getStatus(activity))
+            }
         }
     }
 
@@ -183,10 +186,6 @@ class AudioPermissionHandler(private val appContext: Context) {
         } catch (_: Exception) {
             false
         }
-    }
-
-    fun dispose() {
-        detachActivity()
     }
 
     private fun isGranted(permission: String): Boolean {

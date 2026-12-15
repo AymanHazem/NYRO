@@ -35,11 +35,7 @@ abstract final class AppConstants {
 
   static double normalizePlaybackSpeed(double speed) {
     final clamped = speed.clamp(minPlaybackSpeed, maxPlaybackSpeed);
-    final steps = (clamped / playbackSpeedStep).round();
-    return (steps * playbackSpeedStep).clamp(
-      minPlaybackSpeed,
-      maxPlaybackSpeed,
-    );
+    return (clamped / playbackSpeedStep).round() * playbackSpeedStep;
   }
 
   static bool isDefaultPlaybackSpeed(double speed) {

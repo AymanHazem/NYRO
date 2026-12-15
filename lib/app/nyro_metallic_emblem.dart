@@ -1,37 +1,11 @@
 import 'dart:math' as math;
-import 'dart:ui' show lerpDouble;
 
 import 'package:material_ui/material_ui.dart';
 
 import '../core/theme/nyro_tokens.dart';
 
-/// Pre-allocates all metallic shaders and Paint instances once per emblem size
-/// so every 60/120Hz frame performs zero shader creation and minimal GC churn.
-class NyroMetallicShaderCache {
-  Size? _size;
-  late double side;
-  late Offset center;
-  late double strokeW;
-  late double dotRadius;
-  late double radius;
-  late Rect ringRect;
-  late double barW;
-  late double pitch;
-  late double startX;
-  late double glowRadius;
-
-  late Paint ringPaint;
-  late Paint bevelPaint;
-  late Paint glowPaint;
-  late Paint dotFillPaint;
-  late Paint dotRimPaint;
-  late Paint barFillPaint;
-  late Paint barEdgePaint;
-
-  void ensureForSize(Size size) {
-    if (_size == size) return;
-    _size = size;
-
+class _EmblemGeometry {
+  _EmblemGeometry(this.size) {
     side = math.min(size.width, size.height);
     center = Offset(size.width / 2, size.height / 2);
     strokeW = side * 0.054;
@@ -57,8 +31,7 @@ class NyroMetallicShaderCache {
       ).createShader(ringRect)
       ..style = PaintingStyle.stroke
       ..strokeWidth = strokeW
-      ..strokeCap = StrokeCap.round
-      ..isAntiAlias = true;
+      ..strokeCap = StrokeCap.round;
 
     bevelPaint = Paint()
       ..shader = const LinearGradient(
@@ -69,8 +42,7 @@ class NyroMetallicShaderCache {
       ).createShader(ringRect)
       ..style = PaintingStyle.stroke
       ..strokeWidth = strokeW * 0.34
-      ..strokeCap = StrokeCap.round
-      ..isAntiAlias = true;
+      ..strokeCap = StrokeCap.round;
 
     glowPaint = Paint()
       ..shader = RadialGradient(
@@ -80,8 +52,7 @@ class NyroMetallicShaderCache {
           const Color(0x00A78BFA),
         ],
         stops: const [0.0, 0.45, 1.0],
-      ).createShader(Rect.fromCircle(center: Offset.zero, radius: glowRadius))
-      ..isAntiAlias = true;
+      ).createShader(Rect.fromCircle(center: Offset.zero, radius: glowRadius));
 
     dotFillPaint = Paint()
       ..shader = const RadialGradient(
@@ -94,13 +65,11 @@ class NyroMetallicShaderCache {
           Color(0xFF282B36),
         ],
         stops: [0.0, 0.32, 0.72, 1.0],
-      ).createShader(Rect.fromCircle(center: Offset.zero, radius: dotRadius))
-      ..isAntiAlias = true;
+      ).createShader(Rect.fromCircle(center: Offset.zero, radius: dotRadius));
 
     dotRimPaint = Paint()
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 0.8
-      ..isAntiAlias = true;
+      ..strokeWidth = 0.8;
 
     final barsBounds = Rect.fromCenter(
       center: center,
@@ -113,14 +82,42 @@ class NyroMetallicShaderCache {
         end: Alignment(0.45, 1.0),
         colors: [Color(0xFFEEEFF6), Color(0xFFA2A7B6), Color(0xFF626776)],
         stops: [0.0, 0.48, 1.0],
-      ).createShader(barsBounds)
-      ..style = PaintingStyle.fill
-      ..isAntiAlias = true;
+      ).createShader(barsBounds);
 
     barEdgePaint = Paint()
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 0.7
-      ..isAntiAlias = true;
+      ..strokeWidth = 0.7;
+  }
+
+  final Size size;
+  late final double side;
+  late final Offset center;
+  late final double strokeW;
+  late final double dotRadius;
+  late final double radius;
+  late final Rect ringRect;
+  late final double barW;
+  late final double pitch;
+  late final double startX;
+  late final double glowRadius;
+  late final Paint ringPaint;
+  late final Paint bevelPaint;
+  late final Paint glowPaint;
+  late final Paint dotFillPaint;
+  late final Paint dotRimPaint;
+  late final Paint barFillPaint;
+  late final Paint barEdgePaint;
+}
+
+/// Pre-allocates metallic shaders and Paint instances once per emblem size so
+/// every 60/120Hz frame performs zero shader creation.
+class NyroMetallicShaderCache {
+  _EmblemGeometry? _cached;
+
+  _EmblemGeometry _forSize(Size size) {
+    final existing = _cached;
+    if (existing != null && existing.size == size) return existing;
+    return _cached = _EmblemGeometry(size);
   }
 }
 
@@ -151,61 +148,49 @@ class NyroMetallicEmblemPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    final progress = progressListenable.value;
-    if (!reducedMotion && progress <= 0.0001) return;
+    final rawProgress = progressListenable.value;
+    if (!reducedMotion && rawProgress <= 0.0001) return;
 
-    cache.ensureForSize(size);
-    final side = cache.side;
-    final center = cache.center;
+    final progress = reducedMotion ? 1.0 : rawProgress;
+    final g = cache._forSize(size);
+    final side = g.side;
+    final center = g.center;
 
-    final introT = reducedMotion
-        ? 1.0
-        : NyroMotion.smoothOut.transform(_interval(progress, 0.0, 0.22));
-    final masterScale = reducedMotion ? 1.0 : lerpDouble(0.94, 1.0, introT)!;
+    final introT = NyroMotion.smoothOut.transform(
+      _interval(progress, 0.0, 0.22),
+    );
+    final masterScale = 0.94 + 0.06 * introT;
 
     canvas.save();
     canvas.translate(center.dx, center.dy);
     canvas.scale(masterScale);
     canvas.translate(-center.dx, -center.dy);
 
-    final ringT = reducedMotion
-        ? 1.0
-        : NyroMotion.smoothInOut.transform(_interval(progress, 0.0, 0.84));
+    final ringT = NyroMotion.smoothInOut.transform(
+      _interval(progress, 0.0, 0.84),
+    );
     final currentSweep = _fullSweep * ringT;
-    final ringAlpha = reducedMotion
-        ? 1.0
-        : NyroMotion.smoothOut.transform(_interval(progress, 0.0, 0.14));
+    final ringAlpha = NyroMotion.smoothOut.transform(
+      _interval(progress, 0.0, 0.14),
+    );
 
     if (currentSweep > 0.005) {
-      cache.ringPaint.color = Colors.white.withValues(alpha: ringAlpha);
-      canvas.drawArc(
-        cache.ringRect,
-        _arcStart,
-        currentSweep,
-        false,
-        cache.ringPaint,
-      );
+      g.ringPaint.color = Colors.white.withValues(alpha: ringAlpha);
+      canvas.drawArc(g.ringRect, _arcStart, currentSweep, false, g.ringPaint);
 
-      cache.bevelPaint.color = Colors.white.withValues(alpha: ringAlpha);
-      canvas.drawArc(
-        cache.ringRect,
-        _arcStart,
-        currentSweep,
-        false,
-        cache.bevelPaint,
-      );
+      g.bevelPaint.color = Colors.white.withValues(alpha: ringAlpha);
+      canvas.drawArc(g.ringRect, _arcStart, currentSweep, false, g.bevelPaint);
     }
 
     final dotAngle = _arcStart + currentSweep + _halfGap;
     final dotCenter = Offset(
-      center.dx + cache.radius * math.cos(dotAngle),
-      center.dy + cache.radius * math.sin(dotAngle),
+      center.dx + g.radius * math.cos(dotAngle),
+      center.dy + g.radius * math.sin(dotAngle),
     );
-    final dotEnterT = reducedMotion
-        ? 1.0
-        : NyroMotion.smoothOut.transform(_interval(progress, 0.0, 0.18));
-    final dotScale = lerpDouble(0.84, 1.0, dotEnterT)!;
-
+    final dotEnterT = NyroMotion.smoothOut.transform(
+      _interval(progress, 0.0, 0.18),
+    );
+    final dotScale = 0.84 + 0.16 * dotEnterT;
     final settleGlintT = reducedMotion
         ? 0.25
         : math.sin(_interval(progress, 0.68, 1.0) * math.pi * 0.78);
@@ -214,50 +199,43 @@ class NyroMetallicEmblemPainter extends CustomPainter {
     canvas.translate(dotCenter.dx, dotCenter.dy);
 
     if (settleGlintT > 0.01) {
-      cache.glowPaint.color = Colors.white.withValues(alpha: settleGlintT);
-      canvas.drawCircle(Offset.zero, cache.glowRadius, cache.glowPaint);
+      g.glowPaint.color = Colors.white.withValues(alpha: settleGlintT);
+      canvas.drawCircle(Offset.zero, g.glowRadius, g.glowPaint);
     }
 
     canvas.scale(dotScale);
-    cache.dotFillPaint.color = Colors.white.withValues(alpha: dotEnterT);
-    canvas.drawCircle(Offset.zero, cache.dotRadius, cache.dotFillPaint);
+    g.dotFillPaint.color = Colors.white.withValues(alpha: dotEnterT);
+    canvas.drawCircle(Offset.zero, g.dotRadius, g.dotFillPaint);
 
-    cache.dotRimPaint.color = Colors.white.withValues(alpha: 0.26 * dotEnterT);
-    canvas.drawCircle(Offset.zero, cache.dotRadius - 0.4, cache.dotRimPaint);
+    g.dotRimPaint.color = Colors.white.withValues(alpha: 0.26 * dotEnterT);
+    canvas.drawCircle(Offset.zero, g.dotRadius - 0.4, g.dotRimPaint);
     canvas.restore();
 
-    final barW = cache.barW;
+    final barW = g.barW;
     final barRadius = Radius.circular(barW / 2);
 
     for (var i = 0; i < _barHeights.length; i++) {
-      final rawU = reducedMotion
-          ? 1.0
-          : _interval(progress, _staggerStarts[i], _staggerEnds[i]);
+      final rawU = _interval(progress, _staggerStarts[i], _staggerEnds[i]);
       if (rawU <= 0.0) continue;
 
-      final u = reducedMotion ? 1.0 : NyroMotion.smoothOut.transform(rawU);
-      final barAlpha = reducedMotion ? 1.0 : (rawU / 0.22).clamp(0.0, 1.0);
-
-      final harmonicBreath = reducedMotion
-          ? 0.0
-          : math.sin(u * math.pi) * (1.0 - u) * 0.28;
-      final heightScale = lerpDouble(0.14, 1.0, u)! + harmonicBreath;
+      final u = NyroMotion.smoothOut.transform(rawU);
+      final barAlpha = (rawU / 0.22).clamp(0.0, 1.0);
+      final harmonicBreath = math.sin(u * math.pi) * (1.0 - u) * 0.28;
+      final heightScale = 0.14 + 0.86 * u + harmonicBreath;
 
       final barH = (side * _barHeights[i] * heightScale).clamp(barW, side);
-      final x = cache.startX + i * cache.pitch - barW / 2;
+      final x = g.startX + i * g.pitch - barW / 2;
       final y = center.dy - barH / 2;
       final rrect = RRect.fromRectAndRadius(
         Rect.fromLTWH(x, y, barW, barH),
         barRadius,
       );
 
-      cache.barFillPaint.color = Colors.white.withValues(alpha: barAlpha);
-      canvas.drawRRect(rrect, cache.barFillPaint);
+      g.barFillPaint.color = Colors.white.withValues(alpha: barAlpha);
+      canvas.drawRRect(rrect, g.barFillPaint);
 
-      cache.barEdgePaint.color = Colors.white.withValues(
-        alpha: 0.22 * barAlpha,
-      );
-      canvas.drawRRect(rrect.deflate(0.35), cache.barEdgePaint);
+      g.barEdgePaint.color = Colors.white.withValues(alpha: 0.22 * barAlpha);
+      canvas.drawRRect(rrect.deflate(0.35), g.barEdgePaint);
     }
 
     canvas.restore();

@@ -156,6 +156,7 @@ abstract class MediaStoreClient {
     required int afterId,
     int limit = AppConstants.mediaStorePageSize,
   });
+  bool isAlbumArtCached({required String contentUri, int size = 256}) => false;
   Uint8List? peekCachedAlbumArt({
     required String contentUri,
     int? albumId,
@@ -227,19 +228,45 @@ class MethodChannelMediaStoreClient implements MediaStoreClient {
     }
   }
 
+  Future<T?> _invokePlatformSafe<T>(
+    String method, {
+    Map<String, Object?>? arguments,
+    String? errorLog,
+  }) async {
+    try {
+      return await _methodChannel.invokeMethod<T>(method, arguments);
+    } on MissingPluginException {
+      return null;
+    } on PlatformException catch (e) {
+      if (errorLog != null) {
+        AppLogger.error('MediaStoreChannel', errorLog, e);
+      }
+      return null;
+    }
+  }
+
+  Future<bool> _invokeBool(
+    String method, {
+    Map<String, Object?>? arguments,
+    required String errorLog,
+  }) async {
+    return await _invokePlatformSafe<bool>(
+          method,
+          arguments: arguments,
+          errorLog: errorLog,
+        ) ??
+        false;
+  }
+
   @override
   Future<AudioPermissionStatus> getAudioPermissionStatus() async {
-    try {
-      final raw = await _methodChannel.invokeMethod<String>(
-        'getAudioPermissionStatus',
-      );
-      return AudioPermissionStatus.parse(raw);
-    } on MissingPluginException {
-      return AudioPermissionStatus.denied;
-    } on PlatformException catch (e) {
-      AppLogger.error('MediaStoreChannel', 'Permission status check failed', e);
-      return AudioPermissionStatus.denied;
-    }
+    final raw = await _invokePlatformSafe<String>(
+      'getAudioPermissionStatus',
+      errorLog: 'Permission status check failed',
+    );
+    return raw == null
+        ? AudioPermissionStatus.denied
+        : AudioPermissionStatus.parse(raw);
   }
 
   @override
@@ -260,48 +287,29 @@ class MethodChannelMediaStoreClient implements MediaStoreClient {
   @override
   Future<bool> requestNotificationPermission({
     bool onlyIfNotAskedBefore = true,
-  }) async {
-    try {
-      final granted = await _methodChannel.invokeMethod<bool>(
-        'requestNotificationPermission',
-        <String, Object>{'onlyIfNotAskedBefore': onlyIfNotAskedBefore},
-      );
-      return granted ?? false;
-    } on MissingPluginException {
-      return false;
-    } catch (e) {
-      AppLogger.error(
-        'MediaStoreChannel',
-        'Notification permission request failed',
-        e,
-      );
-      return false;
-    }
+  }) {
+    return _invokeBool(
+      'requestNotificationPermission',
+      arguments: {'onlyIfNotAskedBefore': onlyIfNotAskedBefore},
+      errorLog: 'Notification permission request failed',
+    );
   }
 
   @override
-  Future<bool> openAppSettings() async {
-    try {
-      final opened = await _methodChannel.invokeMethod<bool>('openAppSettings');
-      return opened ?? false;
-    } catch (e) {
-      AppLogger.error('MediaStoreChannel', 'Failed to open app settings', e);
-      return false;
-    }
+  Future<bool> openAppSettings() {
+    return _invokeBool(
+      'openAppSettings',
+      errorLog: 'Failed to open app settings',
+    );
   }
 
   @override
-  Future<bool> openExternalUrl(String url) async {
-    try {
-      final opened = await _methodChannel.invokeMethod<bool>(
-        'openExternalUrl',
-        <String, Object>{'url': url},
-      );
-      return opened ?? false;
-    } catch (e) {
-      AppLogger.error('MediaStoreChannel', 'Failed to open external URL', e);
-      return false;
-    }
+  Future<bool> openExternalUrl(String url) {
+    return _invokeBool(
+      'openExternalUrl',
+      arguments: {'url': url},
+      errorLog: 'Failed to open external URL',
+    );
   }
 
   @override
@@ -318,13 +326,9 @@ class MethodChannelMediaStoreClient implements MediaStoreClient {
 
   @override
   Future<String?> getMediaStoreChangeToken() async {
-    try {
-      return _asNonEmptyString(
-        await _methodChannel.invokeMethod<String>('getMediaStoreChangeToken'),
-      );
-    } catch (_) {
-      return null;
-    }
+    return _asNonEmptyString(
+      await _invokePlatformSafe<String>('getMediaStoreChangeToken'),
+    );
   }
 
   @override
@@ -377,12 +381,21 @@ class MethodChannelMediaStoreClient implements MediaStoreClient {
   }
 
   @override
+  bool isAlbumArtCached({required String contentUri, int size = 256}) {
+    return _artCache.containsKey(_artCacheKey(contentUri, size));
+  }
+
+  @override
   Uint8List? peekCachedAlbumArt({
     required String contentUri,
     int? albumId,
     int size = 256,
   }) {
-    return _artCache[_artCacheKey(contentUri, size)];
+    final key = _artCacheKey(contentUri, size);
+    if (!_artCache.containsKey(key)) return null;
+    final hit = _artCache.remove(key);
+    _artCache[key] = hit;
+    return hit;
   }
 
   @override
@@ -410,7 +423,9 @@ class MethodChannelMediaStoreClient implements MediaStoreClient {
         );
         _putArtCache(cacheKey, bytes);
         return bytes;
-      } catch (_) {
+      } on MissingPluginException {
+        return null;
+      } on PlatformException {
         // Do not poison the LRU cache with transient platform/decode errors.
         return null;
       } finally {
@@ -432,19 +447,11 @@ class MethodChannelMediaStoreClient implements MediaStoreClient {
     required String contentUri,
     int? albumId,
     int size = 512,
-  }) async {
-    try {
-      return await _methodChannel.invokeMethod<String>(
-        'resolveMediaArtworkFile',
-        <String, Object?>{
-          'contentUri': contentUri,
-          'albumId': albumId,
-          'size': size,
-        },
-      );
-    } catch (_) {
-      return null;
-    }
+  }) {
+    return _invokePlatformSafe<String>(
+      'resolveMediaArtworkFile',
+      arguments: {'contentUri': contentUri, 'albumId': albumId, 'size': size},
+    );
   }
 
   @override
@@ -452,55 +459,38 @@ class MethodChannelMediaStoreClient implements MediaStoreClient {
     required String contentUri,
     String? title,
     String? mimeType,
-  }) async {
-    try {
-      final ok = await _methodChannel.invokeMethod<bool>(
-        'shareAudioTrack',
-        <String, Object?>{
-          'contentUri': contentUri,
-          'title': title,
-          'mimeType': mimeType,
-        },
-      );
-      return ok ?? false;
-    } catch (e) {
-      AppLogger.error('MediaStoreChannel', 'Failed to share audio track', e);
-      return false;
-    }
+  }) {
+    return _invokeBool(
+      'shareAudioTrack',
+      arguments: {
+        'contentUri': contentUri,
+        'title': title,
+        'mimeType': mimeType,
+      },
+      errorLog: 'Failed to share audio track',
+    );
   }
 
   @override
   Future<RingtoneResult> setAsRingtone({required String contentUri}) async {
-    try {
-      final raw = await _methodChannel.invokeMethod<String>(
-        'setAsRingtone',
-        <String, Object?>{'contentUri': contentUri},
-      );
-      return RingtoneResult.parse(raw);
-    } catch (e) {
-      AppLogger.error('MediaStoreChannel', 'Failed to set ringtone', e);
-      return RingtoneResult.failed;
-    }
+    final raw = await _invokePlatformSafe<String>(
+      'setAsRingtone',
+      arguments: {'contentUri': contentUri},
+      errorLog: 'Failed to set ringtone',
+    );
+    return RingtoneResult.parse(raw);
   }
 
   @override
   Future<DeviceDeleteResult> deleteTrackFromDevice({
     required String contentUri,
   }) async {
-    try {
-      final raw = await _methodChannel.invokeMethod<String>(
-        'deleteTrackFromDevice',
-        <String, Object?>{'contentUri': contentUri},
-      );
-      return DeviceDeleteResult.parse(raw);
-    } catch (e) {
-      AppLogger.error(
-        'MediaStoreChannel',
-        'Failed to delete track from device',
-        e,
-      );
-      return DeviceDeleteResult.failed;
-    }
+    final raw = await _invokePlatformSafe<String>(
+      'deleteTrackFromDevice',
+      arguments: {'contentUri': contentUri},
+      errorLog: 'Failed to delete track from device',
+    );
+    return DeviceDeleteResult.parse(raw);
   }
 
   @override

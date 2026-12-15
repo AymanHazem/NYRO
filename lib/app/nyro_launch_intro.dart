@@ -5,8 +5,6 @@ import 'package:material_ui/material_ui.dart';
 import '../core/theme/nyro_tokens.dart';
 import 'nyro_metallic_emblem.dart';
 
-export 'nyro_startup_host.dart';
-
 enum _IntroPhase { idle, warmingUp, drawing, exiting }
 
 /// Cold-start emblem overlay that waits for initial app warmup frames before

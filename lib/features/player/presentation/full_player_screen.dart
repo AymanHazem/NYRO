@@ -64,10 +64,12 @@ class FullPlayerScreen extends ConsumerWidget {
     final usableHeight =
         MediaQuery.sizeOf(context).height -
         MediaQuery.paddingOf(context).vertical;
-    final needsScroll =
-        usableHeight < 600 ||
-        textScale > 1.15 ||
-        (snapshot.error != null && usableHeight < 760);
+    final hasError = snapshot.error != null;
+    final needsScroll = _isCompactPlayerLayout(
+      height: usableHeight,
+      textScale: textScale,
+      hasError: hasError,
+    );
 
     return _SwipeToDismissPlayer(
       enabled: !needsScroll,
@@ -100,10 +102,11 @@ class FullPlayerScreen extends ConsumerWidget {
             SafeArea(
               child: LayoutBuilder(
                 builder: (context, constraints) {
-                  final isCompact =
-                      constraints.maxHeight < 600 ||
-                      textScale > 1.15 ||
-                      (snapshot.error != null && constraints.maxHeight < 760);
+                  final isCompact = _isCompactPlayerLayout(
+                    height: constraints.maxHeight,
+                    textScale: textScale,
+                    hasError: hasError,
+                  );
                   final maxArtByWidth = (constraints.maxWidth - 64).clamp(
                     172.0,
                     348.0,
@@ -114,9 +117,7 @@ class FullPlayerScreen extends ConsumerWidget {
                         constraints.maxHeight - 384.0,
                       )
                       .clamp(156.0, 348.0);
-                  final artDimension = maxArtByWidth < maxArtByHeight
-                      ? maxArtByWidth
-                      : maxArtByHeight;
+                  final artDimension = math.min(maxArtByWidth, maxArtByHeight);
 
                   final header = Row(
                     children: [
@@ -466,6 +467,14 @@ class FullPlayerScreen extends ConsumerWidget {
   }
 }
 
+bool _isCompactPlayerLayout({
+  required double height,
+  required double textScale,
+  required bool hasError,
+}) {
+  return height < 600 || textScale > 1.15 || (hasError && height < 760);
+}
+
 class _SwipeToDismissPlayer extends StatelessWidget {
   const _SwipeToDismissPlayer({required this.enabled, required this.child});
 
@@ -489,6 +498,15 @@ class _SwipeToDismissPlayer extends StatelessWidget {
     }
   }
 
+  void _endDismiss(BuildContext context, double velocityPxPerSec) {
+    _playerRoute(context)?.endInteractiveDismiss(
+      velocityPxPerSec: velocityPxPerSec,
+      screenHeight: MediaQuery.sizeOf(context).height,
+      disableAnimations: MediaQuery.disableAnimationsOf(context),
+      onDismiss: () => _popPlayer(context),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return GestureDetector(
@@ -503,21 +521,9 @@ class _SwipeToDismissPlayer extends StatelessWidget {
             )
           : null,
       onVerticalDragEnd: enabled
-          ? (details) => _playerRoute(context)?.endInteractiveDismiss(
-              velocityPxPerSec: details.primaryVelocity ?? 0.0,
-              screenHeight: MediaQuery.sizeOf(context).height,
-              disableAnimations: MediaQuery.disableAnimationsOf(context),
-              onDismiss: () => _popPlayer(context),
-            )
+          ? (details) => _endDismiss(context, details.primaryVelocity ?? 0.0)
           : null,
-      onVerticalDragCancel: enabled
-          ? () => _playerRoute(context)?.endInteractiveDismiss(
-              velocityPxPerSec: 0.0,
-              screenHeight: MediaQuery.sizeOf(context).height,
-              disableAnimations: MediaQuery.disableAnimationsOf(context),
-              onDismiss: () => _popPlayer(context),
-            )
-          : null,
+      onVerticalDragCancel: enabled ? () => _endDismiss(context, 0.0) : null,
       child: child,
     );
   }

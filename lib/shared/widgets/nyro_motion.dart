@@ -78,11 +78,9 @@ class NyroCollapsibleBanner extends StatelessWidget {
         reverseDuration: disableAnimations ? Duration.zero : NyroDurations.fast,
         curve: NyroMotion.smoothOut,
         child: AnimatedSwitcher(
-          duration: disableAnimations
-              ? NyroDurations.instant
-              : NyroDurations.normal,
+          duration: disableAnimations ? Duration.zero : NyroDurations.normal,
           reverseDuration: disableAnimations
-              ? NyroDurations.instant
+              ? Duration.zero
               : NyroDurations.fast,
           switchInCurve: NyroMotion.smoothOut,
           switchOutCurve: NyroMotion.exit,

@@ -109,6 +109,9 @@ class FakeMediaStoreClient implements MediaStoreClient {
   }
 
   @override
+  bool isAlbumArtCached({required String contentUri, int size = 256}) => false;
+
+  @override
   Uint8List? peekCachedAlbumArt({
     required String contentUri,
     int? albumId,

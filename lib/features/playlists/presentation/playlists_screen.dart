@@ -65,9 +65,7 @@ class PlaylistsScreen extends ConsumerWidget {
           }
 
           final lead = playlists.first;
-          final rest = playlists.length > 1
-              ? playlists.sublist(1)
-              : const <PlaylistSummary>[];
+          final remainingCount = playlists.length - 1;
 
           return CustomScrollView(
             slivers: [
@@ -79,10 +77,13 @@ class PlaylistsScreen extends ConsumerWidget {
                   NyroSpacing.md,
                 ),
                 sliver: SliverToBoxAdapter(
-                  child: _FeaturedPlaylistCard(summary: lead),
+                  child: _FeaturedPlaylistCard(
+                    key: ValueKey(lead.playlist.id),
+                    summary: lead,
+                  ),
                 ),
               ),
-              if (rest.isNotEmpty)
+              if (remainingCount > 0)
                 SliverPadding(
                   padding: const EdgeInsetsDirectional.fromSTEB(
                     NyroSpacing.md,
@@ -91,14 +92,18 @@ class PlaylistsScreen extends ConsumerWidget {
                     NyroLayout.listBottomClearance,
                   ),
                   sliver: SliverList.separated(
-                    itemCount: rest.length,
+                    itemCount: remainingCount,
                     separatorBuilder: (_, _) => Divider(
                       height: 1,
                       indent: 68,
                       color: tokens.hairlineFaint,
                     ),
                     itemBuilder: (context, index) {
-                      return _PlaylistListRow(summary: rest[index]);
+                      final summary = playlists[index + 1];
+                      return _PlaylistListRow(
+                        key: ValueKey(summary.playlist.id),
+                        summary: summary,
+                      );
                     },
                   ),
                 )
@@ -115,7 +120,7 @@ class PlaylistsScreen extends ConsumerWidget {
 }
 
 class _FeaturedPlaylistCard extends StatelessWidget {
-  const _FeaturedPlaylistCard({required this.summary});
+  const _FeaturedPlaylistCard({super.key, required this.summary});
 
   final PlaylistSummary summary;
 
@@ -170,7 +175,7 @@ class _FeaturedPlaylistCard extends StatelessWidget {
 }
 
 class _PlaylistListRow extends StatelessWidget {
-  const _PlaylistListRow({required this.summary});
+  const _PlaylistListRow({super.key, required this.summary});
 
   final PlaylistSummary summary;
 

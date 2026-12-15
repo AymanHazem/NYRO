@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:nyro/app/app_bootstrap.dart';
 import 'package:nyro/app/nyro_launch_intro.dart';
+import 'package:nyro/app/nyro_startup_host.dart';
 import 'package:nyro/app/providers.dart';
 import 'package:nyro/core/platform/media_store_channel.dart';
 import 'package:nyro/core/theme/nyro_theme.dart';

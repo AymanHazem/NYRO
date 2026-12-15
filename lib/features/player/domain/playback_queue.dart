@@ -134,6 +134,11 @@ class PlaybackQueue {
     return _copyWith(repeatMode: mode);
   }
 
+  PlaybackQueue withContext(PlaybackContext nextContext) {
+    if (nextContext == context) return this;
+    return _copyWith(context: nextContext);
+  }
+
   /// Toggles shuffle without ever modifying persisted database order.
   ///
   /// Enabling shuffle keeps the current track at index 0 and shuffles the rest.
@@ -391,16 +396,15 @@ class PlaybackQueue {
 
   static List<Track> _replaceTrack(List<Track> list, Track updated) {
     var changed = false;
-    final next = <Track>[
-      for (final t in list)
-        if (t.id == updated.id)
-          () {
-            changed = true;
-            return updated;
-          }()
-        else
-          t,
-    ];
+    final next = <Track>[];
+    for (final track in list) {
+      if (track.id == updated.id) {
+        changed = true;
+        next.add(updated);
+      } else {
+        next.add(track);
+      }
+    }
     return changed ? List<Track>.unmodifiable(next) : list;
   }
 }

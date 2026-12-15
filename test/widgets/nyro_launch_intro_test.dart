@@ -10,6 +10,9 @@ import 'package:nyro/core/theme/nyro_tokens.dart';
 import 'package:nyro/features/library/data/library_repository.dart';
 import 'package:nyro/features/library/data/scan_coordinator.dart';
 import 'package:nyro/features/library/presentation/library_controller.dart';
+import 'package:nyro/features/player/data/music_audio_handler.dart';
+import 'package:nyro/features/player/data/playback_repository.dart';
+import 'package:nyro/features/playlists/data/playlist_repository.dart';
 
 import '../helpers/test_fakes.dart';
 
@@ -19,7 +22,7 @@ void main() {
   group('NyroStartupHost & NyroLaunchIntro', () {
     late AppDatabase db;
     late FakeMediaStoreClient mediaStore;
-    late FakePlaybackController playback;
+    late MusicAudioHandler playback;
     late ScanCoordinator scanCoordinator;
 
     BootstrapResult createBootstrap() {
@@ -35,7 +38,13 @@ void main() {
     setUp(() {
       db = createTestDatabase();
       mediaStore = FakeMediaStoreClient();
-      playback = FakePlaybackController();
+      playback = MusicAudioHandler(
+        playbackRepository: PlaybackRepository(db.playbackStateDao),
+        libraryRepository: LibraryRepository(db.libraryDao),
+        playlistRepository: PlaylistRepository(db.playlistDao),
+        mediaStoreClient: mediaStore,
+        engine: FakeAudioEngine(),
+      );
       scanCoordinator = ScanCoordinator(
         mediaStoreClient: mediaStore,
         libraryRepository: LibraryRepository(db.libraryDao),
@@ -44,7 +53,7 @@ void main() {
 
     tearDown(() async {
       scanCoordinator.dispose();
-      playback.dispose();
+      await playback.disposeHandler();
       mediaStore.dispose();
       await db.close();
     });

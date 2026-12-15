@@ -1,11 +1,11 @@
 import 'package:audio_service/audio_service.dart';
-import 'package:just_audio/just_audio.dart';
 
 import '../../../core/constants/app_constants.dart';
 import '../../library/domain/track.dart';
+import '../domain/audio_engine.dart';
 import '../domain/playback_context.dart';
-import '../domain/playback_controller_contract.dart';
 import '../domain/playback_queue.dart';
+import '../domain/playback_snapshot.dart';
 
 /// Pure translation helpers between NYRO playback state and Android's
 /// `audio_service` MediaSession / notification model.
@@ -105,20 +105,20 @@ abstract final class MediaSessionMapper {
   static PlaybackState activeState({
     required NyroPlaybackSnapshot snapshot,
     required bool playing,
-    required ProcessingState playerProcessingState,
+    required AudioEngineProcessingState engineProcessingState,
     required Duration position,
     required Duration bufferedPosition,
     required bool isFavorite,
   }) {
-    final processingState = switch (playerProcessingState) {
-      ProcessingState.idle =>
+    final processingState = switch (engineProcessingState) {
+      AudioEngineProcessingState.idle =>
         snapshot.hasTrack
             ? AudioProcessingState.ready
             : AudioProcessingState.idle,
-      ProcessingState.loading => AudioProcessingState.loading,
-      ProcessingState.buffering => AudioProcessingState.buffering,
-      ProcessingState.ready => AudioProcessingState.ready,
-      ProcessingState.completed => AudioProcessingState.completed,
+      AudioEngineProcessingState.loading => AudioProcessingState.loading,
+      AudioEngineProcessingState.buffering => AudioProcessingState.buffering,
+      AudioEngineProcessingState.ready => AudioProcessingState.ready,
+      AudioEngineProcessingState.completed => AudioProcessingState.completed,
     };
 
     final favoriteControl = MediaControl.custom(

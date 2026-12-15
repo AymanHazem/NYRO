@@ -7,10 +7,7 @@ import 'package:nyro/core/constants/app_constants.dart';
 import 'package:nyro/core/database/app_database.dart';
 import 'package:nyro/core/errors/app_failure.dart';
 import 'package:nyro/core/platform/media_store_channel.dart';
-import 'package:nyro/features/library/domain/track.dart';
-import 'package:nyro/features/player/domain/playback_context.dart';
-import 'package:nyro/features/player/domain/playback_controller_contract.dart';
-import 'package:nyro/features/player/domain/playback_queue.dart';
+import 'package:nyro/features/player/domain/audio_engine.dart';
 
 AppDatabase createTestDatabase() {
   driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
@@ -164,94 +161,113 @@ class FakeMediaStoreClient implements MediaStoreClient {
   }
 }
 
-class FakePlaybackController implements PlaybackControllerContract {
-  FakePlaybackController({NyroPlaybackSnapshot? initialSnapshot})
-    : _snapshot =
-          initialSnapshot ?? NyroPlaybackSnapshot(queue: PlaybackQueue.empty());
+/// In-memory [AudioEngine] test adapter that lets unit and widget tests drive
+/// the real `MusicAudioHandler` without `just_audio` or `noSuchMethod`.
+class FakeAudioEngine implements AudioEngine {
+  FakeAudioEngine({this.defaultLoadedDuration});
 
-  final StreamController<NyroPlaybackSnapshot> _snapshotController =
-      StreamController<NyroPlaybackSnapshot>.broadcast();
+  final StreamController<AudioEngineState> _stateController =
+      StreamController<AudioEngineState>.broadcast();
   final StreamController<Duration> _positionController =
       StreamController<Duration>.broadcast();
+  final StreamController<Duration?> _durationController =
+      StreamController<Duration?>.broadcast();
+  final StreamController<Object> _errorController =
+      StreamController<Object>.broadcast();
 
-  NyroPlaybackSnapshot _snapshot;
+  Duration? defaultLoadedDuration;
+  Duration? nextLoadedDuration;
+  bool nextLoadInterrupted = false;
+  Object? nextLoadError;
+
+  AudioEngineState _state = AudioEngineState.idle;
+  double _speed = AppConstants.defaultPlaybackSpeed;
   Duration _position = Duration.zero;
+  int stopCallCount = 0;
+  final List<Uri> loadedUris = [];
+
+  double get speed => _speed;
+  Duration get position => _position;
 
   @override
-  NyroPlaybackSnapshot get currentSnapshot => _snapshot;
+  AudioEngineState get state => _state;
 
   @override
-  Stream<NyroPlaybackSnapshot> get snapshotStream => _snapshotController.stream;
+  Stream<AudioEngineState> get stateStream => _stateController.stream;
 
   @override
   Stream<Duration> get positionStream => _positionController.stream;
 
   @override
-  Duration get currentPosition => _position;
+  Stream<Duration?> get durationStream => _durationController.stream;
 
-  void emitSnapshot(NyroPlaybackSnapshot snapshot) {
-    _snapshot = snapshot;
-    if (!_snapshotController.isClosed) _snapshotController.add(snapshot);
-  }
+  @override
+  Stream<Object> get errorStream => _errorController.stream;
 
-  void emitPosition(Duration position) {
-    _position = position;
-    if (!_positionController.isClosed) _positionController.add(position);
+  @override
+  Future<AudioLoadResult> loadUri(
+    Uri uri, {
+    Duration? initialPosition,
+    Object? tag,
+  }) async {
+    loadedUris.add(uri);
+    final error = nextLoadError;
+    if (error != null) {
+      nextLoadError = null;
+      throw error;
+    }
+    if (nextLoadInterrupted) {
+      nextLoadInterrupted = false;
+      return const AudioLoadInterrupted();
+    }
+    _position = initialPosition ?? Duration.zero;
+    _setState(
+      AudioEngineState(
+        playing: _state.playing,
+        processingState: AudioEngineProcessingState.ready,
+        bufferedPosition: _position,
+      ),
+    );
+    final duration = nextLoadedDuration ?? defaultLoadedDuration;
+    nextLoadedDuration = null;
+    return AudioLoadSucceeded(duration);
   }
 
   @override
-  Future<void> playFromSource({
-    required List<Track> sourceTracks,
-    required int startTrackId,
-    required PlaybackContext context,
-    bool? shuffleOverride,
-  }) async {
-    final queue = PlaybackQueue.fromSource(
-      sourceTracks: sourceTracks,
-      startTrackId: startTrackId,
-      context: context,
-      shuffle: shuffleOverride ?? _snapshot.isShuffled,
-      repeatMode: _snapshot.repeatMode,
-    );
-    emitPosition(Duration.zero);
-    emitSnapshot(
-      _snapshot.copyWith(
-        queue: queue,
-        isPlaying: queue.isNotEmpty,
-        speed: AppConstants.defaultPlaybackSpeed,
-        duration: queue.currentTrack?.duration,
-        clearError: true,
+  Future<void> setSpeed(double speed) async {
+    _speed = speed;
+  }
+
+  @override
+  Future<void> play() async {
+    _setState(
+      AudioEngineState(
+        playing: true,
+        processingState: AudioEngineProcessingState.ready,
+        bufferedPosition: _position,
       ),
     );
   }
 
   @override
-  Future<void> play() async {
-    if (_snapshot.hasTrack) {
-      emitSnapshot(_snapshot.copyWith(isPlaying: true));
-    }
-  }
-
-  @override
   Future<void> pause() async {
-    emitSnapshot(_snapshot.copyWith(isPlaying: false));
-  }
-
-  @override
-  Future<void> togglePlayPause() async {
-    if (_snapshot.isPlaying) {
-      await pause();
-    } else {
-      await play();
-    }
+    _setState(
+      AudioEngineState(
+        playing: false,
+        processingState: _state.processingState,
+        bufferedPosition: _position,
+      ),
+    );
   }
 
   @override
   Future<void> stop() async {
-    emitSnapshot(
-      _snapshot.copyWith(
-        isPlaying: false,
-        speed: AppConstants.defaultPlaybackSpeed,
+    stopCallCount++;
+    _setState(
+      AudioEngineState(
+        playing: false,
+        processingState: AudioEngineProcessingState.idle,
+        bufferedPosition: _position,
       ),
     );
   }
@@ -261,138 +277,53 @@ class FakePlaybackController implements PlaybackControllerContract {
     emitPosition(position);
   }
 
-  void _jumpToIndex(int index) {
-    final updatedQueue = _snapshot.queue.withCurrentIndex(index);
-    emitPosition(Duration.zero);
-    emitSnapshot(
-      _snapshot.copyWith(
-        queue: updatedQueue,
-        speed: AppConstants.defaultPlaybackSpeed,
-        duration: updatedQueue.currentTrack?.duration,
+  void emitPosition(Duration position) {
+    _position = position;
+    if (!_positionController.isClosed) {
+      _positionController.add(position);
+    }
+  }
+
+  void emitDuration(Duration? duration) {
+    if (!_durationController.isClosed) {
+      _durationController.add(duration);
+    }
+  }
+
+  void emitError(Object error) {
+    if (!_errorController.isClosed) {
+      _errorController.add(error);
+    }
+  }
+
+  void emitCompleted() {
+    _setState(
+      AudioEngineState(
+        playing: false,
+        processingState: AudioEngineProcessingState.completed,
+        bufferedPosition: _position,
       ),
     );
   }
 
-  @override
-  Future<void> skipToNext() async {
-    final nextIdx = _snapshot.queue.nextIndex();
-    if (nextIdx != null) _jumpToIndex(nextIdx);
+  void emitTrailingIdleEvent() {
+    if (!_stateController.isClosed) {
+      _stateController.add(_state);
+    }
   }
 
-  @override
-  Future<void> skipToPrevious() async {
-    final prevIdx = _snapshot.queue.previousIndex();
-    if (prevIdx != null) _jumpToIndex(prevIdx);
-  }
-
-  @override
-  Future<void> skipToQueueIndex(int index) async {
-    _jumpToIndex(index);
-  }
-
-  @override
-  Future<void> setPlaybackSpeed(double speed) async {
-    emitSnapshot(
-      _snapshot.copyWith(speed: AppConstants.normalizePlaybackSpeed(speed)),
-    );
-  }
-
-  @override
-  Future<void> setRepeat(PlaybackRepeatMode mode) async {
-    emitSnapshot(
-      _snapshot.copyWith(queue: _snapshot.queue.withRepeatMode(mode)),
-    );
-  }
-
-  @override
-  Future<void> cycleRepeatMode() => setRepeat(_snapshot.repeatMode.next);
-
-  @override
-  Future<void> setShuffle(bool enabled) async {
-    emitSnapshot(
-      _snapshot.copyWith(queue: _snapshot.queue.withShuffle(enabled)),
-    );
-  }
-
-  @override
-  Future<void> toggleShuffle() => setShuffle(!_snapshot.isShuffled);
-
-  @override
-  Future<void> addToQueue(Track track) => addTracksToQueue([track]);
-
-  @override
-  Future<void> addTracksToQueue(List<Track> tracks) async {
-    emitSnapshot(
-      _snapshot.copyWith(queue: _snapshot.queue.appendTracks(tracks)),
-    );
-  }
-
-  @override
-  Future<void> reorderQueue(int oldIndex, int newIndex) async {
-    emitSnapshot(
-      _snapshot.copyWith(queue: _snapshot.queue.moveItem(oldIndex, newIndex)),
-    );
-  }
-
-  @override
-  Future<void> removeFromQueue(int index) async {
-    emitSnapshot(
-      _snapshot.copyWith(queue: _snapshot.queue.removeItemAt(index)),
-    );
-  }
-
-  @override
-  Future<void> updateTrackMetadata(Track track) async {
-    emitSnapshot(
-      _snapshot.copyWith(queue: _snapshot.queue.updateTrackMetadata(track)),
-    );
-  }
-
-  @override
-  Future<void> removeTrackById(int trackId) async {
-    final updated = _snapshot.queue.removeTrackById(trackId);
-    emitSnapshot(
-      _snapshot.copyWith(
-        queue: updated,
-        isPlaying: updated.isEmpty ? false : _snapshot.isPlaying,
-      ),
-    );
-  }
-
-  @override
-  Future<void> reconcileActiveSource({
-    required PlaybackContextType sourceType,
-    String? sourceId,
-    required List<Track> updatedTracks,
-  }) async {
-    if (_snapshot.queue.isEmpty) return;
-    if (_snapshot.queue.context.matchesSource(sourceType, sourceId)) {
-      emitSnapshot(
-        _snapshot.copyWith(
-          queue: _snapshot.queue.reconcileWithSourceOrder(updatedTracks),
-        ),
-      );
+  void _setState(AudioEngineState next) {
+    _state = next;
+    if (!_stateController.isClosed) {
+      _stateController.add(next);
     }
   }
 
   @override
-  Future<void> retryCurrentTrack() async {
-    emitSnapshot(_snapshot.copyWith(clearError: true, isPlaying: true));
-  }
-
-  @override
-  void dismissError() {
-    emitSnapshot(_snapshot.copyWith(clearError: true));
-  }
-
-  @override
-  Future<void> persistNow() async {}
-
-  @override
-  Future<void> restoreSavedState() async {}
-
-  void dispose() {
-    _snapshotController.close();
-    _positionController.close();
+  Future<void> dispose() async {
+    await _stateController.close();
+    await _positionController.close();
+    await _durationController.close();
+    await _errorController.close();
   }
 }

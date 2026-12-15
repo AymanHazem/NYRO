@@ -13,7 +13,6 @@ import '../features/library/data/scan_coordinator.dart';
 import '../features/library/domain/library_sort_mode.dart';
 import '../features/player/data/music_audio_handler.dart';
 import '../features/player/data/playback_repository.dart';
-import '../features/player/domain/playback_controller_contract.dart';
 import '../features/playlists/data/playlist_repository.dart';
 
 class BootstrapResult {
@@ -27,7 +26,7 @@ class BootstrapResult {
 
   final AppDatabase database;
   final MediaStoreClient mediaStoreClient;
-  final PlaybackControllerContract playbackHandler;
+  final MusicAudioHandler playbackHandler;
   final ScanCoordinator scanCoordinator;
   final LibrarySortMode initialLibrarySortMode;
 }

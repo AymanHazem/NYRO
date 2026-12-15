@@ -9,6 +9,9 @@ import 'package:nyro/core/theme/nyro_theme.dart';
 import 'package:nyro/features/library/data/library_repository.dart';
 import 'package:nyro/features/library/data/scan_coordinator.dart';
 import 'package:nyro/features/library/domain/track.dart';
+import 'package:nyro/features/player/data/music_audio_handler.dart';
+import 'package:nyro/features/player/data/playback_repository.dart';
+import 'package:nyro/features/playlists/data/playlist_repository.dart';
 
 import 'test_fakes.dart';
 
@@ -56,19 +59,28 @@ Track sampleTrack(
   );
 }
 
-/// Manages lifecycle and teardown for NYRO widget tests, ensuring every
-/// [ScanCoordinator], [FakePlaybackController], [FakeMediaStoreClient], and
-/// [AppDatabase] is disposed cleanly without leaking timers or streams.
+/// Manages lifecycle and teardown for NYRO widget tests, wiring the real
+/// [MusicAudioHandler] over [FakeAudioEngine] and an in-memory [AppDatabase]
+/// so every widget test exercises the production playback state machine.
 class NyroWidgetTestHarness {
   NyroWidgetTestHarness()
     : db = createTestDatabase(),
       mediaStore = FakeMediaStoreClient(),
-      playback = FakePlaybackController();
+      audioEngine = FakeAudioEngine();
 
   final AppDatabase db;
   final FakeMediaStoreClient mediaStore;
-  final FakePlaybackController playback;
+  final FakeAudioEngine audioEngine;
+  MusicAudioHandler? _playback;
   final List<ScanCoordinator> _coordinators = [];
+
+  MusicAudioHandler get playback => _playback ??= MusicAudioHandler(
+    playbackRepository: PlaybackRepository(db.playbackStateDao),
+    libraryRepository: LibraryRepository(db.libraryDao),
+    playlistRepository: PlaylistRepository(db.playlistDao),
+    mediaStoreClient: mediaStore,
+    engine: audioEngine,
+  );
 
   Future<List<int>> seedLibrary(List<UpsertTrackInput> items) async {
     final ids = await db.libraryDao.upsertScannedBatch(items);
@@ -119,7 +131,12 @@ class NyroWidgetTestHarness {
       coordinator.dispose();
     }
     _coordinators.clear();
-    playback.dispose();
+    if (_playback != null) {
+      await _playback!.disposeHandler();
+      _playback = null;
+    } else {
+      await audioEngine.dispose();
+    }
     mediaStore.dispose();
     await db.close();
   }

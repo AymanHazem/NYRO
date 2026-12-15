@@ -15,8 +15,6 @@ import 'package:nyro/features/library/data/scan_coordinator.dart';
 import 'package:nyro/features/library/domain/track.dart';
 import 'package:nyro/features/library/presentation/library_controller.dart';
 import 'package:nyro/features/player/domain/playback_context.dart';
-import 'package:nyro/features/player/domain/playback_controller_contract.dart';
-import 'package:nyro/features/player/domain/playback_queue.dart';
 import 'package:nyro/features/player/presentation/full_player_screen.dart';
 import 'package:nyro/features/player/presentation/mini_player.dart';
 import 'package:nyro/features/playlists/domain/playlist.dart';
@@ -151,20 +149,15 @@ void main() {
         final saved = (await harness.db.libraryDao.getTrackById(ids.first))!;
         final track = Track.fromRow(saved);
 
-        harness.playback.emitSnapshot(
-          NyroPlaybackSnapshot(
-            queue: PlaybackQueue.fromSource(
-              sourceTracks: [track],
-              startTrackId: track.id,
-              context: const PlaybackContext.library(),
-            ),
-            isPlaying: true,
-            duration: const Duration(milliseconds: 3675000),
-            error: const PlaybackError(
-              message: 'Audio file could not be decoded on this device. Retry or skip to the next track.',
-            ),
-          ),
+        await harness.playback.playFromSource(
+          sourceTracks: [track],
+          startTrackId: track.id,
+          context: const PlaybackContext.library(),
         );
+        harness.audioEngine.emitError(
+          Exception('decoder codec format unsupported'),
+        );
+        await Future<void>.microtask(() {});
 
         await harness.pumpApp(
           tester,
@@ -230,17 +223,11 @@ void main() {
         final tracks = (await harness.db.libraryDao.getTracksByIds(ids))
             .map(Track.fromRow)
             .toList();
-        harness.playback.emitSnapshot(
-          NyroPlaybackSnapshot(
-            queue: PlaybackQueue.fromSource(
-              sourceTracks: tracks,
-              startTrackId: tracks.first.id,
-              context: const PlaybackContext.library(),
-              shuffle: true,
-            ),
-            isPlaying: true,
-            duration: const Duration(milliseconds: 210000),
-          ),
+        await harness.playback.playFromSource(
+          sourceTracks: tracks,
+          startTrackId: tracks.first.id,
+          context: const PlaybackContext.library(),
+          shuffleOverride: true,
         );
 
         await harness.pumpApp(tester);

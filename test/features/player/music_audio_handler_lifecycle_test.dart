@@ -1,8 +1,5 @@
-import 'dart:async';
-
 import 'package:audio_service/audio_service.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:just_audio/just_audio.dart';
 import 'package:nyro/core/database/app_database.dart';
 import 'package:nyro/core/database/daos/library_dao.dart';
 import 'package:nyro/features/library/data/library_repository.dart';
@@ -13,129 +10,6 @@ import 'package:nyro/features/player/domain/playback_context.dart';
 import 'package:nyro/features/playlists/data/playlist_repository.dart';
 
 import '../../helpers/test_fakes.dart';
-
-class _FakeAudioPlayer implements AudioPlayer {
-  final StreamController<PlaybackEvent> _eventController =
-      StreamController<PlaybackEvent>.broadcast();
-  final StreamController<PlayerState> _stateController =
-      StreamController<PlayerState>.broadcast();
-  final StreamController<Duration> _positionController =
-      StreamController<Duration>.broadcast();
-  final StreamController<Duration?> _durationController =
-      StreamController<Duration?>.broadcast();
-  final StreamController<PlayerException> _errorController =
-      StreamController<PlayerException>.broadcast();
-
-  bool _playing = false;
-  ProcessingState _processingState = ProcessingState.idle;
-  double _speed = 1.0;
-  Duration _position = Duration.zero;
-  int stopCallCount = 0;
-
-  @override
-  bool get playing => _playing;
-
-  @override
-  ProcessingState get processingState => _processingState;
-
-  @override
-  Duration get bufferedPosition => _position;
-
-  @override
-  Stream<PlaybackEvent> get playbackEventStream => _eventController.stream;
-
-  @override
-  Stream<PlayerState> get playerStateStream => _stateController.stream;
-
-  @override
-  Stream<Duration> get positionStream => _positionController.stream;
-
-  @override
-  Stream<Duration?> get durationStream => _durationController.stream;
-
-  @override
-  Stream<PlayerException> get errorStream => _errorController.stream;
-
-  @override
-  Future<Duration?> setAudioSource(
-    AudioSource source, {
-    bool preload = true,
-    int? initialIndex,
-    Duration? initialPosition,
-  }) async {
-    _position = initialPosition ?? Duration.zero;
-    _processingState = ProcessingState.ready;
-    _emitState();
-    return const Duration(minutes: 3);
-  }
-
-  @override
-  Future<void> setSpeed(double speed) async {
-    _speed = speed;
-  }
-
-  @override
-  double get speed => _speed;
-
-  @override
-  Future<void> play() async {
-    _playing = true;
-    _processingState = ProcessingState.ready;
-    _emitState();
-  }
-
-  @override
-  Future<void> pause() async {
-    _playing = false;
-    _emitState();
-  }
-
-  @override
-  Future<void> stop() async {
-    stopCallCount++;
-    _playing = false;
-    _processingState = ProcessingState.idle;
-    _emitState();
-  }
-
-  @override
-  Future<void> seek(Duration? position, {int? index}) async {
-    _position = position ?? Duration.zero;
-    _positionController.add(_position);
-  }
-
-  void emitTrailingIdleEvent() {
-    _emitState();
-  }
-
-  void _emitState() {
-    if (!_stateController.isClosed) {
-      _stateController.add(PlayerState(_playing, _processingState));
-    }
-    if (!_eventController.isClosed) {
-      _eventController.add(
-        PlaybackEvent(
-          processingState: _processingState,
-          updatePosition: _position,
-          bufferedPosition: _position,
-          duration: const Duration(minutes: 3),
-        ),
-      );
-    }
-  }
-
-  @override
-  Future<void> dispose() async {
-    await _eventController.close();
-    await _stateController.close();
-    await _positionController.close();
-    await _durationController.close();
-    await _errorController.close();
-  }
-
-  @override
-  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
-}
 
 Future<Track> _insertSampleTrack(LibraryRepository repo, int mediaId) async {
   await repo.upsertScannedBatch([
@@ -155,21 +29,21 @@ Future<Track> _insertSampleTrack(LibraryRepository repo, int mediaId) async {
 
 void main() {
   late AppDatabase db;
-  late _FakeAudioPlayer player;
+  late FakeAudioEngine engine;
   late MusicAudioHandler handler;
   late LibraryRepository libraryRepo;
   late PlaybackRepository playbackRepo;
 
   setUp(() {
     db = createTestDatabase();
-    player = _FakeAudioPlayer();
+    engine = FakeAudioEngine(defaultLoadedDuration: const Duration(minutes: 3));
     libraryRepo = LibraryRepository(db.libraryDao);
     playbackRepo = PlaybackRepository(db.playbackStateDao);
     handler = MusicAudioHandler(
       playbackRepository: playbackRepo,
       libraryRepository: libraryRepo,
       playlistRepository: PlaylistRepository(db.playlistDao),
-      player: player,
+      engine: engine,
     );
   });
 
@@ -198,8 +72,8 @@ void main() {
 
     await handler.onTaskRemoved();
 
-    expect(player.stopCallCount, 1);
-    expect(player.playing, isFalse);
+    expect(engine.stopCallCount, 1);
+    expect(engine.state.playing, isFalse);
     expect(handler.currentSnapshot.isPlaying, isFalse);
     expect(handler.playbackState.value.playing, isFalse);
     expect(
@@ -212,9 +86,9 @@ void main() {
     expect(saved?.currentTrackId, track.id);
     expect(saved?.positionMs, 42000);
 
-    // Trailing idle stream events from just_audio must never flip
+    // Trailing idle stream events from the audio engine must never flip
     // processingState back to ready once stopped.
-    player.emitTrailingIdleEvent();
+    engine.emitTrailingIdleEvent();
     await Future<void>.delayed(Duration.zero);
     expect(
       handler.playbackState.value.processingState,
@@ -252,4 +126,40 @@ void main() {
       expect(handler.playbackState.value.controls, isNotEmpty);
     },
   );
+
+  test(
+    'interrupted load leaves snapshot without error and skips autoplay',
+    () async {
+      final track = await _insertSampleTrack(libraryRepo, 3);
+      engine.nextLoadInterrupted = true;
+
+      await handler.playFromSource(
+        sourceTracks: [track],
+        startTrackId: track.id,
+        context: const PlaybackContext.library(),
+      );
+      await Future<void>.delayed(Duration.zero);
+
+      expect(handler.currentSnapshot.error, isNull);
+      expect(handler.currentSnapshot.isPlaying, isFalse);
+    },
+  );
+
+  test('addTracksToQueue on empty queue auto-plays and removeFromQueue stops when emptied', () async {
+    final track = await _insertSampleTrack(libraryRepo, 4);
+
+    await handler.addTracksToQueue([track]);
+    await Future<void>.delayed(Duration.zero);
+
+    expect(handler.currentSnapshot.currentTrack?.id, track.id);
+    expect(handler.currentSnapshot.isPlaying, isTrue);
+    expect(handler.currentSnapshot.speed, 1.0);
+
+    await handler.removeFromQueue(0);
+    await Future<void>.delayed(Duration.zero);
+
+    expect(handler.currentSnapshot.queue.isEmpty, isTrue);
+    expect(handler.currentSnapshot.isPlaying, isFalse);
+    expect(engine.stopCallCount, 1);
+  });
 }

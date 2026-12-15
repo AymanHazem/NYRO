@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:collection';
 
 import 'package:audio_service/audio_service.dart';
-import 'package:just_audio/just_audio.dart';
 
 import '../../../core/constants/app_constants.dart';
 import '../../../core/logging/app_logger.dart';
@@ -10,16 +9,17 @@ import '../../../core/platform/media_store_channel.dart';
 import '../../library/data/library_repository.dart';
 import '../../library/domain/track.dart';
 import '../../playlists/data/playlist_repository.dart';
+import '../domain/audio_engine.dart';
 import '../domain/playback_context.dart';
-import '../domain/playback_controller_contract.dart';
 import '../domain/playback_queue.dart';
+import '../domain/playback_snapshot.dart';
+import 'just_audio_engine.dart';
 import 'media_session_mapper.dart';
 import 'playback_repository.dart';
 
-/// Sole owner of NYRO's single [AudioPlayer] instance and Android media session.
+/// Sole owner of NYRO's single [AudioEngine] instance and Android media session.
 class MusicAudioHandler extends BaseAudioHandler
-    with QueueHandler, SeekHandler
-    implements PlaybackControllerContract {
+    with QueueHandler, SeekHandler {
   static const String customActionToggleFavorite =
       MediaSessionMapper.customActionToggleFavorite;
   static const String customActionCycleRepeat =
@@ -32,16 +32,9 @@ class MusicAudioHandler extends BaseAudioHandler
     required this._libraryRepository,
     required this._playlistRepository,
     this._mediaStoreClient,
-    AudioPlayer? player,
-  }) : _player =
-           player ??
-           AudioPlayer(
-             maxSkipsOnError: 0,
-             handleInterruptions: true,
-             handleAudioSessionActivation: true,
-             androidApplyAudioAttributes: true,
-           ) {
-    _bindPlayerStreams();
+    AudioEngine? engine,
+  }) : _engine = engine ?? JustAudioEngine() {
+    _bindEngineStreams();
     _bindFavoritesStream();
   }
 
@@ -49,7 +42,7 @@ class MusicAudioHandler extends BaseAudioHandler
   final LibraryRepository _libraryRepository;
   final PlaylistRepository _playlistRepository;
   final MediaStoreClient? _mediaStoreClient;
-  final AudioPlayer _player;
+  final AudioEngine _engine;
 
   final StreamController<NyroPlaybackSnapshot> _snapshotController =
       StreamController<NyroPlaybackSnapshot>.broadcast();
@@ -68,47 +61,38 @@ class MusicAudioHandler extends BaseAudioHandler
   Set<int> _favoriteTrackIds = const {};
   final LinkedHashMap<int, Uri> _resolvedArtUris = LinkedHashMap<int, Uri>();
 
-  late final StreamSubscription<PlaybackEvent> _eventSub;
-  late final StreamSubscription<PlayerState> _playerStateSub;
+  late final StreamSubscription<AudioEngineState> _engineStateSub;
   late final StreamSubscription<Duration> _positionSub;
   late final StreamSubscription<Duration?> _durationSub;
-  late final StreamSubscription<PlayerException> _errorSub;
+  late final StreamSubscription<Object> _errorSub;
   StreamSubscription<Set<int>>? _favoritesSub;
 
-  @override
   NyroPlaybackSnapshot get currentSnapshot => _snapshot;
 
-  @override
   Stream<NyroPlaybackSnapshot> get snapshotStream => _snapshotController.stream;
 
-  @override
   Stream<Duration> get positionStream => _positionController.stream;
 
-  @override
   Duration get currentPosition => _lastPosition;
 
-  void _bindPlayerStreams() {
-    _eventSub = _player.playbackEventStream.listen((_) {
-      _publishAudioServiceState();
-    });
-
-    _playerStateSub = _player.playerStateStream.listen((state) {
+  void _bindEngineStreams() {
+    _engineStateSub = _engine.stateStream.listen((state) {
       final isBuffering =
-          state.processingState == ProcessingState.loading ||
-          state.processingState == ProcessingState.buffering;
+          state.processingState == AudioEngineProcessingState.loading ||
+          state.processingState == AudioEngineProcessingState.buffering;
 
       _emitSnapshot(
         _snapshot.copyWith(isPlaying: state.playing, isBuffering: isBuffering),
       );
       _publishAudioServiceState();
 
-      if (state.processingState == ProcessingState.completed &&
+      if (state.processingState == AudioEngineProcessingState.completed &&
           !_isHandlingCompletion) {
         unawaited(_handleTrackCompleted());
       }
     });
 
-    _positionSub = _player.positionStream.listen((pos) {
+    _positionSub = _engine.positionStream.listen((pos) {
       _emitPosition(pos);
 
       if (_snapshot.isPlaying && _snapshot.hasTrack) {
@@ -121,15 +105,15 @@ class MusicAudioHandler extends BaseAudioHandler
       }
     });
 
-    _durationSub = _player.durationStream.listen((dur) {
+    _durationSub = _engine.durationStream.listen((dur) {
       if (dur != null && dur != _snapshot.duration) {
         _emitSnapshot(_snapshot.copyWith(duration: dur));
         _publishCurrentMediaItem(resolvedDuration: dur);
       }
     });
 
-    _errorSub = _player.errorStream.listen((PlayerException error) {
-      AppLogger.error('MusicAudioHandler', 'AudioPlayer errorStream', error);
+    _errorSub = _engine.errorStream.listen((Object error) {
+      AppLogger.error('MusicAudioHandler', 'AudioEngine errorStream', error);
       _setPlaybackError(MediaSessionMapper.friendlyErrorMessage(error));
     });
   }
@@ -147,14 +131,13 @@ class MusicAudioHandler extends BaseAudioHandler
     });
   }
 
-  @override
   Future<void> restoreSavedState() async {
     try {
       final saved = await _playbackRepository.loadState();
       if (saved == null) return;
 
       const speed = AppConstants.defaultPlaybackSpeed;
-      await _player.setSpeed(speed);
+      await _engine.setSpeed(speed);
 
       final (sourceTracks, context) = await _loadRestoredSource(saved);
       final trackId = saved.currentTrackId;
@@ -264,7 +247,6 @@ class MusicAudioHandler extends BaseAudioHandler
     return Duration(milliseconds: savedPositionMs);
   }
 
-  @override
   Future<void> playFromSource({
     required List<Track> sourceTracks,
     required int startTrackId,
@@ -301,15 +283,17 @@ class MusicAudioHandler extends BaseAudioHandler
   Future<void> play() async {
     if (!_snapshot.hasTrack) return;
     _isStopped = false;
-    if (!_isRestoredLoaded || _player.processingState == ProcessingState.idle) {
+    final engineState = _engine.state;
+    if (!_isRestoredLoaded ||
+        engineState.processingState == AudioEngineProcessingState.idle) {
       await _prepareCurrentTrack(
         initialPosition: _lastPosition,
         autoPlay: true,
       );
       return;
     }
-    if (_player.processingState == ProcessingState.completed) {
-      await _player.seek(Duration.zero);
+    if (engineState.processingState == AudioEngineProcessingState.completed) {
+      await _engine.seek(Duration.zero);
     }
     _startPlaybackNonBlocking();
   }
@@ -317,16 +301,15 @@ class MusicAudioHandler extends BaseAudioHandler
   @override
   Future<void> pause() async {
     try {
-      await _player.pause();
+      await _engine.pause();
     } catch (e) {
       AppLogger.error('MusicAudioHandler', 'Pause error', e);
     }
     await persistNow();
   }
 
-  @override
   Future<void> togglePlayPause() async {
-    if (_player.playing || _snapshot.isPlaying) {
+    if (_engine.state.playing || _snapshot.isPlaying) {
       await pause();
     } else {
       await play();
@@ -359,8 +342,8 @@ class MusicAudioHandler extends BaseAudioHandler
       // Silence audio immediately before persisting so playback stops at once
       // when the user dismisses the notification or clears NYRO from recents.
       try {
-        await _player.stop();
-        await _player.setSpeed(AppConstants.defaultPlaybackSpeed);
+        await _engine.stop();
+        await _engine.setSpeed(AppConstants.defaultPlaybackSpeed);
       } catch (e) {
         AppLogger.error('MusicAudioHandler', 'Stop error', e);
       }
@@ -397,7 +380,7 @@ class MusicAudioHandler extends BaseAudioHandler
     _emitPosition(safePos);
     if (_isRestoredLoaded) {
       try {
-        await _player.seek(safePos);
+        await _engine.seek(safePos);
       } catch (e) {
         AppLogger.error('MusicAudioHandler', 'Seek failed', e);
       }
@@ -426,7 +409,6 @@ class MusicAudioHandler extends BaseAudioHandler
   @override
   Future<void> skipToQueueItem(int index) => skipToQueueIndex(index);
 
-  @override
   Future<void> skipToQueueIndex(int index) async {
     if (index < 0 || index >= _snapshot.queue.length) return;
     await _jumpToIndex(index, autoPlay: true);
@@ -435,11 +417,10 @@ class MusicAudioHandler extends BaseAudioHandler
   @override
   Future<void> setSpeed(double speed) => setPlaybackSpeed(speed);
 
-  @override
   Future<void> setPlaybackSpeed(double speed) async {
     final normalized = AppConstants.normalizePlaybackSpeed(speed);
     try {
-      await _player.setSpeed(normalized);
+      await _engine.setSpeed(normalized);
     } catch (e) {
       AppLogger.error('MusicAudioHandler', 'setSpeed failed', e);
     }
@@ -452,7 +433,6 @@ class MusicAudioHandler extends BaseAudioHandler
     return setRepeat(MediaSessionMapper.mapRepeatMode(repeatMode));
   }
 
-  @override
   Future<void> setRepeat(PlaybackRepeatMode mode) async {
     _emitSnapshot(
       _snapshot.copyWith(queue: _snapshot.queue.withRepeatMode(mode)),
@@ -461,7 +441,6 @@ class MusicAudioHandler extends BaseAudioHandler
     await persistNow();
   }
 
-  @override
   Future<void> cycleRepeatMode() => setRepeat(_snapshot.repeatMode.next);
 
   @override
@@ -469,7 +448,6 @@ class MusicAudioHandler extends BaseAudioHandler
     return setShuffle(shuffleMode != AudioServiceShuffleMode.none);
   }
 
-  @override
   Future<void> setShuffle(bool enabled) async {
     final updatedQueue = _snapshot.queue.withShuffle(enabled);
     _emitSnapshot(_snapshot.copyWith(queue: updatedQueue));
@@ -478,7 +456,6 @@ class MusicAudioHandler extends BaseAudioHandler
     await persistNow();
   }
 
-  @override
   Future<void> toggleShuffle() => setShuffle(!_snapshot.isShuffled);
 
   @override
@@ -510,10 +487,8 @@ class MusicAudioHandler extends BaseAudioHandler
     }
   }
 
-  @override
   Future<void> addToQueue(Track track) => addTracksToQueue([track]);
 
-  @override
   Future<void> addTracksToQueue(List<Track> tracks) async {
     final wasEmpty = _snapshot.queue.isEmpty;
     final updated = _snapshot.queue.appendTracks(tracks);
@@ -537,7 +512,6 @@ class MusicAudioHandler extends BaseAudioHandler
     }
   }
 
-  @override
   Future<void> reorderQueue(int oldIndex, int newIndex) async {
     final updated = _snapshot.queue.moveItem(oldIndex, newIndex);
     _emitSnapshot(_snapshot.copyWith(queue: updated));
@@ -545,7 +519,6 @@ class MusicAudioHandler extends BaseAudioHandler
     _publishAudioServiceState();
   }
 
-  @override
   Future<void> removeFromQueue(int index) async {
     if (index < 0 || index >= _snapshot.queue.length) return;
     final removedCurrent = index == _snapshot.queue.currentIndex;
@@ -558,7 +531,6 @@ class MusicAudioHandler extends BaseAudioHandler
     );
   }
 
-  @override
   Future<void> updateTrackMetadata(Track track) async {
     if (_snapshot.queue.isEmpty) return;
     final updated = _snapshot.queue.updateTrackMetadata(track);
@@ -569,7 +541,6 @@ class MusicAudioHandler extends BaseAudioHandler
     _publishAudioServiceState();
   }
 
-  @override
   Future<void> removeTrackById(int trackId) async {
     if (_snapshot.queue.isEmpty) return;
     final removedCurrent = _snapshot.currentTrack?.id == trackId;
@@ -614,7 +585,6 @@ class MusicAudioHandler extends BaseAudioHandler
     }
   }
 
-  @override
   Future<void> reconcileActiveSource({
     required PlaybackContextType sourceType,
     String? sourceId,
@@ -646,21 +616,18 @@ class MusicAudioHandler extends BaseAudioHandler
     }
   }
 
-  @override
   Future<void> retryCurrentTrack() async {
     if (!_snapshot.hasTrack) return;
     _emitSnapshot(_snapshot.copyWith(clearError: true));
     await _prepareCurrentTrack(initialPosition: _lastPosition, autoPlay: true);
   }
 
-  @override
   void dismissError() {
     if (_snapshot.error != null) {
       _emitSnapshot(_snapshot.copyWith(clearError: true));
     }
   }
 
-  @override
   Future<void> persistNow() async {
     try {
       await _playbackRepository.saveState(
@@ -685,9 +652,9 @@ class MusicAudioHandler extends BaseAudioHandler
     try {
       final nextIdx = _snapshot.queue.nextIndex(isAutoAdvance: true);
       if (nextIdx == null) {
-        await _player.pause();
-        await _player.seek(Duration.zero);
-        await _player.setSpeed(AppConstants.defaultPlaybackSpeed);
+        await _engine.pause();
+        await _engine.seek(Duration.zero);
+        await _engine.setSpeed(AppConstants.defaultPlaybackSpeed);
         _emitPosition(Duration.zero);
         _emitSnapshot(
           _snapshot.copyWith(
@@ -701,7 +668,7 @@ class MusicAudioHandler extends BaseAudioHandler
       }
 
       if (nextIdx == _snapshot.queue.currentIndex) {
-        await _player.seek(Duration.zero);
+        await _engine.seek(Duration.zero);
         _startPlaybackNonBlocking();
         return;
       }
@@ -744,18 +711,23 @@ class MusicAudioHandler extends BaseAudioHandler
 
     try {
       final uri = Uri.parse(track.contentUri);
-      final loadedDuration = await _player.setAudioSource(
-        AudioSource.uri(
-          uri,
-          tag: MediaSessionMapper.toMediaItem(
-            track,
-            cachedArtUri: _resolvedArtUris[track.id],
-          ),
-        ),
+      final result = await _engine.loadUri(
+        uri,
         initialPosition: initialPosition,
-        preload: true,
+        tag: MediaSessionMapper.toMediaItem(
+          track,
+          cachedArtUri: _resolvedArtUris[track.id],
+        ),
       );
-      await _player.setSpeed(_snapshot.speed);
+      final Duration? loadedDuration;
+      switch (result) {
+        case AudioLoadInterrupted():
+          // Another track load superseded this one cleanly; ignore.
+          return;
+        case AudioLoadSucceeded(:final duration):
+          loadedDuration = duration;
+      }
+      await _engine.setSpeed(_snapshot.speed);
       _isRestoredLoaded = true;
       _emitSnapshot(
         _snapshot.copyWith(
@@ -768,11 +740,9 @@ class MusicAudioHandler extends BaseAudioHandler
       if (autoPlay) {
         _startPlaybackNonBlocking();
       } else {
-        await _player.pause();
+        await _engine.pause();
       }
       _publishAudioServiceState();
-    } on PlayerInterruptedException {
-      // Another track load superseded this one cleanly; ignore.
     } catch (e, st) {
       _isRestoredLoaded = false;
       AppLogger.error('MusicAudioHandler', 'Track prepare failed', e, st);
@@ -780,12 +750,12 @@ class MusicAudioHandler extends BaseAudioHandler
     }
   }
 
-  /// Starts playback without awaiting `_player.play()`, which in `just_audio`
+  /// Starts playback without awaiting `_engine.play()`, which in `just_audio`
   /// only completes after playback pauses or finishes.
   void _startPlaybackNonBlocking() {
     try {
       unawaited(
-        _player.play().catchError((Object e) {
+        _engine.play().catchError((Object e) {
           _setPlaybackError(MediaSessionMapper.friendlyErrorMessage(e));
         }),
       );
@@ -879,13 +849,14 @@ class MusicAudioHandler extends BaseAudioHandler
     }
 
     final currentTrackId = _snapshot.currentTrack?.id;
+    final engineState = _engine.state;
     playbackState.add(
       MediaSessionMapper.activeState(
         snapshot: _snapshot,
-        playing: _player.playing,
-        playerProcessingState: _player.processingState,
+        playing: engineState.playing,
+        engineProcessingState: engineState.processingState,
         position: _lastPosition,
-        bufferedPosition: _player.bufferedPosition,
+        bufferedPosition: engineState.bufferedPosition,
         isFavorite:
             currentTrackId != null &&
             _favoriteTrackIds.contains(currentTrackId),
@@ -910,13 +881,12 @@ class MusicAudioHandler extends BaseAudioHandler
   Future<void> disposeHandler() async {
     await Future.wait([
       if (_favoritesSub != null) _favoritesSub!.cancel(),
-      _eventSub.cancel(),
-      _playerStateSub.cancel(),
+      _engineStateSub.cancel(),
       _positionSub.cancel(),
       _durationSub.cancel(),
       _errorSub.cancel(),
     ]);
-    await _player.dispose();
+    await _engine.dispose();
     await _snapshotController.close();
     await _positionController.close();
   }

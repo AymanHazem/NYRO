@@ -5,8 +5,6 @@ import 'package:nyro/core/platform/media_store_channel.dart';
 import 'package:nyro/core/theme/nyro_theme.dart';
 import 'package:nyro/features/library/domain/track.dart';
 import 'package:nyro/features/player/domain/playback_context.dart';
-import 'package:nyro/features/player/domain/playback_controller_contract.dart';
-import 'package:nyro/features/player/domain/playback_queue.dart';
 import 'package:nyro/features/player/presentation/full_player_screen.dart';
 import 'package:nyro/features/player/presentation/mini_player.dart';
 import 'package:nyro/features/player/presentation/widgets/seek_progress_section.dart';
@@ -28,18 +26,12 @@ void main() {
       'mini-player and full-player share playback state and control states',
       (tester) async {
         final track = sampleTrack(1, title: 'Nocturne');
-        harness.playback.emitSnapshot(
-          NyroPlaybackSnapshot(
-            queue: PlaybackQueue.fromSource(
-              sourceTracks: [track],
-              startTrackId: 1,
-              context: const PlaybackContext.library(),
-            ),
-            isPlaying: true,
-            speed: 1.25,
-            duration: const Duration(milliseconds: 210000),
-          ),
+        await harness.playback.playFromSource(
+          sourceTracks: [track],
+          startTrackId: 1,
+          context: const PlaybackContext.library(),
         );
+        await harness.playback.setPlaybackSpeed(1.25);
 
         await harness.pumpApp(
           tester,
@@ -193,17 +185,10 @@ void main() {
       (tester) async {
         final track1 = sampleTrack(1, title: 'First Song');
         final track2 = sampleTrack(2, title: 'Second Song', durationMs: 220000);
-        harness.playback.emitSnapshot(
-          NyroPlaybackSnapshot(
-            queue: PlaybackQueue.fromSource(
-              sourceTracks: [track1, track2],
-              startTrackId: 1,
-              context: const PlaybackContext.library(),
-            ),
-            isPlaying: true,
-            speed: 1.0,
-            duration: const Duration(milliseconds: 210000),
-          ),
+        await harness.playback.playFromSource(
+          sourceTracks: [track1, track2],
+          startTrackId: 1,
+          context: const PlaybackContext.library(),
         );
 
         await harness.pumpApp(tester, home: const FullPlayerScreen());
@@ -259,16 +244,10 @@ void main() {
           ),
         ]);
         final saved = (await harness.db.libraryDao.getTrackById(ids.first))!;
-        harness.playback.emitSnapshot(
-          NyroPlaybackSnapshot(
-            queue: PlaybackQueue.fromSource(
-              sourceTracks: [Track.fromRow(saved)],
-              startTrackId: saved.id,
-              context: const PlaybackContext.library(),
-            ),
-            isPlaying: true,
-            duration: const Duration(milliseconds: 210000),
-          ),
+        await harness.playback.playFromSource(
+          sourceTracks: [Track.fromRow(saved)],
+          startTrackId: saved.id,
+          context: const PlaybackContext.library(),
         );
 
         await harness.pumpApp(tester, home: const FullPlayerScreen());
@@ -316,16 +295,10 @@ void main() {
         final tracks = (await harness.db.libraryDao.getTracksByIds(ids))
             .map(Track.fromRow)
             .toList();
-        harness.playback.emitSnapshot(
-          NyroPlaybackSnapshot(
-            queue: PlaybackQueue.fromSource(
-              sourceTracks: tracks,
-              startTrackId: tracks.first.id,
-              context: const PlaybackContext.library(),
-            ),
-            isPlaying: true,
-            duration: const Duration(milliseconds: 185000),
-          ),
+        await harness.playback.playFromSource(
+          sourceTracks: tracks,
+          startTrackId: tracks.first.id,
+          context: const PlaybackContext.library(),
         );
 
         await harness.pumpApp(tester);
@@ -384,16 +357,10 @@ void main() {
         final tracks = (await harness.db.libraryDao.getTracksByIds(ids))
             .map(Track.fromRow)
             .toList();
-        harness.playback.emitSnapshot(
-          NyroPlaybackSnapshot(
-            queue: PlaybackQueue.fromSource(
-              sourceTracks: tracks,
-              startTrackId: tracks.first.id,
-              context: const PlaybackContext.library(),
-            ),
-            isPlaying: true,
-            duration: const Duration(milliseconds: 210000),
-          ),
+        await harness.playback.playFromSource(
+          sourceTracks: tracks,
+          startTrackId: tracks.first.id,
+          context: const PlaybackContext.library(),
         );
 
         await harness.pumpApp(tester);
@@ -421,16 +388,11 @@ void main() {
       'full player artwork scales to 0.94 when paused and respects disableAnimations',
       (tester) async {
         final track = sampleTrack(901, title: 'Scale Track');
-        final playingSnapshot = NyroPlaybackSnapshot(
-          queue: PlaybackQueue.fromSource(
-            sourceTracks: [track],
-            startTrackId: track.id,
-            context: const PlaybackContext.library(),
-          ),
-          isPlaying: true,
-          duration: const Duration(milliseconds: 210000),
+        await harness.playback.playFromSource(
+          sourceTracks: [track],
+          startTrackId: track.id,
+          context: const PlaybackContext.library(),
         );
-        harness.playback.emitSnapshot(playingSnapshot);
 
         await harness.pumpApp(tester, home: const FullPlayerScreen());
 
@@ -443,9 +405,7 @@ void main() {
 
         expect(artworkScale().scale, 1.0);
 
-        harness.playback.emitSnapshot(
-          playingSnapshot.copyWith(isPlaying: false),
-        );
+        await harness.playback.pause();
         await tester.pumpAndSettle();
         expect(artworkScale().scale, 0.94);
 
@@ -475,16 +435,10 @@ void main() {
       expect(find.byKey(const ValueKey('mini_player_active')), findsNothing);
 
       final track = sampleTrack(902, title: 'Rising Track');
-      harness.playback.emitSnapshot(
-        NyroPlaybackSnapshot(
-          queue: PlaybackQueue.fromSource(
-            sourceTracks: [track],
-            startTrackId: track.id,
-            context: const PlaybackContext.library(),
-          ),
-          isPlaying: true,
-          duration: const Duration(milliseconds: 190000),
-        ),
+      await harness.playback.playFromSource(
+        sourceTracks: [track],
+        startTrackId: track.id,
+        context: const PlaybackContext.library(),
       );
       await tester.pumpAndSettle();
 
@@ -583,7 +537,7 @@ void main() {
         var isPlaying = true;
         late StateSetter setHostState;
 
-        harness.playback.emitPosition(const Duration(seconds: 60));
+        await harness.playback.seek(const Duration(seconds: 60));
 
         await harness.pumpApp(
           tester,
@@ -614,7 +568,7 @@ void main() {
         expect(find.byKey(const ValueKey('seek_scrub_pill')), findsNothing);
 
         // Live position ticks advance phase smoothly and settle cleanly.
-        harness.playback.emitPosition(const Duration(milliseconds: 60200));
+        harness.audioEngine.emitPosition(const Duration(milliseconds: 60200));
         await tester.pump(const Duration(milliseconds: 60));
         await tester.pumpAndSettle();
 

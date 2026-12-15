@@ -5,7 +5,8 @@ import '../core/platform/media_store_channel.dart';
 import '../features/library/data/library_repository.dart';
 import '../features/library/data/scan_coordinator.dart';
 import '../features/library/domain/track.dart';
-import '../features/player/domain/playback_controller_contract.dart';
+import '../features/player/data/music_audio_handler.dart';
+import '../features/player/domain/playback_snapshot.dart';
 import '../features/playlists/data/playlist_repository.dart';
 import '../features/playlists/domain/playlist.dart';
 
@@ -43,7 +44,7 @@ final scanCoordinatorProvider = Provider<ScanCoordinator>((ref) {
   return coordinator;
 });
 
-final playbackHandlerProvider = Provider<PlaybackControllerContract>((ref) {
+final playbackHandlerProvider = Provider<MusicAudioHandler>((ref) {
   throw UnimplementedError(
     'playbackHandlerProvider must be overridden at bootstrap.',
   );

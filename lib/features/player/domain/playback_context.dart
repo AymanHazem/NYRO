@@ -1,8 +1,7 @@
 import '../../../core/constants/app_constants.dart';
-import '../../../core/database/app_database.dart';
 
 enum PlaybackContextType {
-  library('library'),
+  library(AppConstants.libraryContextWireValue),
   playlist('playlist'),
   search('search');
 
@@ -11,7 +10,7 @@ enum PlaybackContextType {
 
   static PlaybackContextType? fromWire(String? raw) {
     return switch (raw) {
-      'library' => PlaybackContextType.library,
+      AppConstants.libraryContextWireValue => PlaybackContextType.library,
       'playlist' => PlaybackContextType.playlist,
       'search' => PlaybackContextType.search,
       _ => null,
@@ -68,11 +67,17 @@ class PlaybackContext {
   const PlaybackContext.search({String? query})
     : type = PlaybackContextType.search,
       id = query,
-      label = 'Search';
+      label = 'Search Results';
 
   final PlaybackContextType type;
   final String? id;
   final String? label;
+
+  String get displayLabel => switch (type) {
+    PlaybackContextType.library => 'Library',
+    PlaybackContextType.playlist => label ?? 'Playlist',
+    PlaybackContextType.search => 'Search Results',
+  };
 
   bool matchesSource(PlaybackContextType sourceType, [String? sourceId]) {
     if (type != sourceType) return false;
@@ -88,10 +93,11 @@ class PlaybackContext {
       other is PlaybackContext &&
           runtimeType == other.runtimeType &&
           type == other.type &&
-          id == other.id;
+          id == other.id &&
+          label == other.label;
 
   @override
-  int get hashCode => Object.hash(type, id);
+  int get hashCode => Object.hash(type, id, label);
 }
 
 class PersistedPlaybackState {
@@ -105,19 +111,6 @@ class PersistedPlaybackState {
     this.shuffleEnabled = false,
     this.updatedAtMs = 0,
   });
-
-  factory PersistedPlaybackState.fromRow(PlaybackStateRow row) {
-    return PersistedPlaybackState(
-      currentTrackId: row.currentTrackId,
-      contextType: PlaybackContextType.fromWire(row.contextType),
-      contextId: row.contextId,
-      positionMs: row.positionMs < 0 ? 0 : row.positionMs,
-      speed: AppConstants.normalizePlaybackSpeed(row.speed),
-      repeatMode: PlaybackRepeatMode.fromWire(row.repeatMode),
-      shuffleEnabled: row.shuffleEnabled,
-      updatedAtMs: row.updatedAtMs,
-    );
-  }
 
   final int? currentTrackId;
   final PlaybackContextType? contextType;

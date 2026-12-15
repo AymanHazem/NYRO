@@ -8,9 +8,6 @@ import '../../features/library/domain/track.dart';
 import 'artwork_thumbnail.dart';
 import 'nyro_emblem.dart';
 
-/// High-performance, fixed-extent track row for Library, Playlist Detail,
-/// Search, and Queue lists. Supports RTL mirroring, direct long-press drag
-/// reorder, multi-select, and active acoustic-bar state indication.
 class TrackTile extends StatelessWidget {
   const TrackTile({
     super.key,
@@ -20,10 +17,8 @@ class TrackTile extends StatelessWidget {
     this.isSelected = false,
     this.isMultiSelect = false,
     this.isReorderMode = false,
-    this.enableDirectReorder = false,
     this.reorderIndex,
     this.onTap,
-    this.onLongPress,
     this.onMorePressed,
     this.trailing,
   });
@@ -34,10 +29,8 @@ class TrackTile extends StatelessWidget {
   final bool isSelected;
   final bool isMultiSelect;
   final bool isReorderMode;
-  final bool enableDirectReorder;
   final int? reorderIndex;
   final VoidCallback? onTap;
-  final VoidCallback? onLongPress;
   final VoidCallback? onMorePressed;
   final Widget? trailing;
 
@@ -47,10 +40,7 @@ class TrackTile extends StatelessWidget {
     final textTheme = Theme.of(context).textTheme;
     final ambientDirection = Directionality.of(context);
     final unavailable = !track.isAvailable;
-    final canDirectDrag =
-        (enableDirectReorder || isReorderMode) &&
-        reorderIndex != null &&
-        !isMultiSelect;
+    final canDirectDrag = reorderIndex != null && !isMultiSelect;
     final hasTrailingControl =
         trailing != null ||
         (!isMultiSelect && !isReorderMode && onMorePressed != null);
@@ -133,7 +123,7 @@ class TrackTile extends StatelessWidget {
               child: ArtworkThumbnail(
                 contentUri: track.contentUri,
                 albumId: track.albumId,
-                size: 48,
+                size: NyroLayout.trackArtworkSize,
                 borderRadius: tokens.radiusSm,
                 isActive: isCurrent,
               ),
@@ -177,12 +167,10 @@ class TrackTile extends StatelessWidget {
         color: backgroundColor,
         child: InkWell(
           onTap: isReorderMode ? null : onTap,
-          onLongPress: (isReorderMode || canDirectDrag) ? null : onLongPress,
           splashColor: tokens.accentTint,
           highlightColor: tokens.surfaceHighlight,
           child: Stack(
             children: [
-              // Active-state directional rail marks the currently loaded track.
               if (isCurrent)
                 PositionedDirectional(
                   start: 0,
@@ -226,14 +214,7 @@ class TrackTile extends StatelessWidget {
                         onMorePressed != null)
                       IconButton(
                         onPressed: onMorePressed,
-                        style: IconButton.styleFrom(
-                          minimumSize: const Size(
-                            NyroLayout.compactTouchTarget,
-                            NyroLayout.minTouchTarget,
-                          ),
-                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                          padding: EdgeInsets.zero,
-                        ),
+                        style: NyroTheme.compactIconButtonStyle,
                         icon: Icon(
                           Icons.more_vert_rounded,
                           size: 20,
@@ -245,7 +226,10 @@ class TrackTile extends StatelessWidget {
                 ),
               ),
               PositionedDirectional(
-                start: NyroSpacing.md + 48 + NyroSpacing.sm,
+                start:
+                    NyroSpacing.md +
+                    NyroLayout.trackArtworkSize +
+                    NyroSpacing.sm,
                 end: NyroSpacing.md,
                 bottom: 0,
                 height: 1,

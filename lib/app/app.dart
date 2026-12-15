@@ -6,7 +6,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../core/constants/app_constants.dart';
 import '../core/theme/nyro_theme.dart';
-import '../features/library/presentation/library_controller.dart';
+import '../features/library/presentation/permission_controller.dart';
 import 'app_router.dart';
 import 'providers.dart';
 
@@ -27,6 +27,7 @@ class NyroApp extends ConsumerStatefulWidget {
 
 class _NyroAppState extends ConsumerState<NyroApp> with WidgetsBindingObserver {
   late final GoRouter _router;
+  bool _hasPersistedSinceResume = false;
 
   @override
   void initState() {
@@ -45,13 +46,17 @@ class _NyroAppState extends ConsumerState<NyroApp> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
+      _hasPersistedSinceResume = false;
       unawaited(
         ref.read(permissionControllerProvider.notifier).refreshStatus(),
       );
     } else if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.inactive ||
         state == AppLifecycleState.detached) {
-      unawaited(ref.read(playbackHandlerProvider).persistNow());
+      if (!_hasPersistedSinceResume) {
+        _hasPersistedSinceResume = true;
+        unawaited(ref.read(playbackHandlerProvider).persistNow());
+      }
     }
   }
 
@@ -67,11 +72,10 @@ class _NyroAppState extends ConsumerState<NyroApp> with WidgetsBindingObserver {
       localizationsDelegates: GlobalMaterialLocalizations.delegates,
       supportedLocales: nyroSupportedLocales,
       localeResolutionCallback: (locale, supportedLocales) {
-        if (locale != null) {
-          for (final supported in supportedLocales) {
-            if (supported.languageCode == locale.languageCode) {
-              return supported;
-            }
+        if (locale == null) return const Locale('en');
+        for (final supported in supportedLocales) {
+          if (supported.languageCode == locale.languageCode) {
+            return supported;
           }
         }
         return const Locale('en');

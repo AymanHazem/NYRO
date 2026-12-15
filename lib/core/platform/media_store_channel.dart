@@ -7,6 +7,18 @@ import '../constants/app_constants.dart';
 import '../errors/app_failure.dart';
 import '../logging/app_logger.dart';
 
+String? _asNonEmptyString(Object? value) {
+  if (value is! String) return null;
+  final trimmed = value.trim();
+  return trimmed.isEmpty ? null : trimmed;
+}
+
+int? _asInt(Object? value) {
+  if (value is int) return value;
+  if (value is num) return value.toInt();
+  return null;
+}
+
 enum AudioPermissionStatus {
   granted,
   notDetermined,
@@ -85,18 +97,6 @@ class MediaStoreTrackDto {
   final int? dateModifiedSeconds;
   final int? albumId;
   final String? relativePath;
-
-  static String? _asNonEmptyString(Object? value) {
-    if (value is! String) return null;
-    final trimmed = value.trim();
-    return trimmed.isEmpty ? null : trimmed;
-  }
-
-  static int? _asInt(Object? value) {
-    if (value is int) return value;
-    if (value is num) return value.toInt();
-    return null;
-  }
 }
 
 class MediaStorePageResult {
@@ -203,6 +203,30 @@ class MethodChannelMediaStoreClient implements MediaStoreClient {
   final LinkedHashMap<String, Uint8List?> _artCache =
       LinkedHashMap<String, Uint8List?>();
   final Map<String, Future<Uint8List?>> _inFlightArt = {};
+  Stream<void>? _mediaStoreChangesStream;
+
+  static String _artCacheKey(String contentUri, int? albumId, int size) {
+    final effectiveAlbumId = (albumId != null && albumId > 0) ? albumId : null;
+    return '${effectiveAlbumId ?? contentUri}::$size';
+  }
+
+  Future<T?> _invokeMediaStore<T>(
+    String method, {
+    Map<String, Object?>? arguments,
+    required String permissionDeniedMessage,
+    required String failureMessage,
+  }) async {
+    try {
+      return await _methodChannel.invokeMethod<T>(method, arguments);
+    } on MissingPluginException catch (e) {
+      throw MediaStoreFailure(failureMessage, e);
+    } on PlatformException catch (e) {
+      if (e.code == 'PERMISSION_DENIED') {
+        throw PermissionFailure(permissionDeniedMessage, e);
+      }
+      throw MediaStoreFailure(failureMessage, e);
+    }
+  }
 
   @override
   Future<AudioPermissionStatus> getAudioPermissionStatus() async {
@@ -269,20 +293,14 @@ class MethodChannelMediaStoreClient implements MediaStoreClient {
 
   @override
   Future<List<String>> getExternalAudioVolumes() async {
-    try {
-      final result = await _methodChannel.invokeMethod<List<Object?>>(
-        'getExternalAudioVolumes',
-      );
-      if (result == null) return const [];
-      return result.whereType<String>().where((v) => v.isNotEmpty).toList();
-    } on PlatformException catch (e) {
-      if (e.code == 'PERMISSION_DENIED') {
-        throw const PermissionFailure(
+    final result = await _invokeMediaStore<List<Object?>>(
+      'getExternalAudioVolumes',
+      permissionDeniedMessage:
           'Audio access permission is required to read your library.',
-        );
-      }
-      throw MediaStoreFailure('Unable to read device audio volumes.', e);
-    }
+      failureMessage: 'Unable to read device audio volumes.',
+    );
+    if (result == null) return const [];
+    return result.whereType<String>().where((v) => v.isNotEmpty).toList();
   }
 
   @override
@@ -291,63 +309,47 @@ class MethodChannelMediaStoreClient implements MediaStoreClient {
     required int afterId,
     int limit = AppConstants.mediaStorePageSize,
   }) async {
-    try {
-      final raw = await _methodChannel.invokeMethod<Map<Object?, Object?>>(
-        'getAudioTracksPage',
-        <String, Object>{
-          'volumeName': volumeName,
-          'afterId': afterId,
-          'limit': limit,
-        },
-      );
-
-      if (raw == null) {
-        return MediaStorePageResult(
-          items: const [],
-          nextAfterId: afterId,
-          hasMore: false,
-        );
-      }
-
-      final rawItems = raw['items'];
-      final parsed = <MediaStoreTrackDto>[];
-      if (rawItems is List) {
-        for (final entry in rawItems) {
-          final dto = MediaStoreTrackDto.tryParse(entry);
-          if (dto != null) {
-            parsed.add(dto);
-          } else {
-            AppLogger.debug(
-              'MediaStoreChannel',
-              'Skipped malformed MediaStore item DTO',
-            );
-          }
-        }
-      }
-
-      final nextAfterId = switch (raw['nextAfterId']) {
-        final int id => id,
-        final num id => id.toInt(),
-        _ => afterId,
-      };
-      final hasMore = raw['hasMore'] == true;
-
-      return MediaStorePageResult(
-        items: parsed,
-        nextAfterId: nextAfterId,
-        hasMore: hasMore,
-      );
-    } on PlatformException catch (e) {
-      if (e.code == 'PERMISSION_DENIED') {
-        throw const PermissionFailure(
+    final raw = await _invokeMediaStore<Map<Object?, Object?>>(
+      'getAudioTracksPage',
+      arguments: <String, Object>{
+        'volumeName': volumeName,
+        'afterId': afterId,
+        'limit': limit,
+      },
+      permissionDeniedMessage:
           'Audio access permission was revoked during scanning.',
-        );
-      }
-      throw MediaStoreFailure(
-        'Failed to read audio tracks from Android MediaStore.',
-        e,
+      failureMessage: 'Failed to read audio tracks from Android MediaStore.',
+    );
+
+    if (raw == null) {
+      return MediaStorePageResult(
+        items: const [],
+        nextAfterId: afterId,
+        hasMore: false,
       );
     }
+
+    final rawItems = raw['items'];
+    final parsed = <MediaStoreTrackDto>[];
+    if (rawItems is List) {
+      for (final entry in rawItems) {
+        final dto = MediaStoreTrackDto.tryParse(entry);
+        if (dto != null) {
+          parsed.add(dto);
+        } else {
+          AppLogger.debug(
+            'MediaStoreChannel',
+            'Skipped malformed MediaStore item DTO',
+          );
+        }
+      }
+    }
+
+    return MediaStorePageResult(
+      items: parsed,
+      nextAfterId: _asInt(raw['nextAfterId']) ?? afterId,
+      hasMore: raw['hasMore'] == true,
+    );
   }
 
   @override
@@ -356,8 +358,7 @@ class MethodChannelMediaStoreClient implements MediaStoreClient {
     int? albumId,
     int size = 256,
   }) {
-    final cacheKey = '${albumId ?? contentUri}::$size';
-    return _artCache[cacheKey];
+    return _artCache[_artCacheKey(contentUri, albumId, size)];
   }
 
   @override
@@ -366,7 +367,7 @@ class MethodChannelMediaStoreClient implements MediaStoreClient {
     int? albumId,
     int size = 256,
   }) {
-    final cacheKey = '${albumId ?? contentUri}::$size';
+    final cacheKey = _artCacheKey(contentUri, albumId, size);
     if (_artCache.containsKey(cacheKey)) {
       final hit = _artCache.remove(cacheKey);
       _artCache[cacheKey] = hit;
@@ -386,7 +387,7 @@ class MethodChannelMediaStoreClient implements MediaStoreClient {
         _putArtCache(cacheKey, bytes);
         return bytes;
       } catch (_) {
-        _putArtCache(cacheKey, null);
+        // Do not poison the LRU cache with transient platform/decode errors.
         return null;
       } finally {
         _inFlightArt.remove(cacheKey);
@@ -488,13 +489,14 @@ class MethodChannelMediaStoreClient implements MediaStoreClient {
 
   @override
   Stream<void> watchMediaStoreChanges() {
-    return _eventChannel.receiveBroadcastStream().map((_) {}).handleError((
-      Object error,
-    ) {
-      AppLogger.debug(
-        'MediaStoreChannel',
-        'MediaStore event stream error ignored: $error',
-      );
-    });
+    return _mediaStoreChangesStream ??= _eventChannel
+        .receiveBroadcastStream()
+        .map((_) {})
+        .handleError((Object error) {
+          AppLogger.debug(
+            'MediaStoreChannel',
+            'MediaStore event stream error ignored: $error',
+          );
+        });
   }
 }

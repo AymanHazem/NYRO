@@ -2,7 +2,7 @@ import 'package:drift/drift.dart';
 
 import '../../constants/app_constants.dart';
 import '../../errors/app_failure.dart';
-import '../../utils/formatters.dart';
+import '../../utils/list_reorder.dart';
 import '../app_database.dart';
 import '../tables/tables.dart';
 
@@ -42,13 +42,6 @@ class UpsertTrackInput {
   String get identityKey => '$volumeName::$mediaStoreId';
 }
 
-class TrackWithOrder {
-  const TrackWithOrder({required this.track, required this.position});
-
-  final TrackRow track;
-  final int position;
-}
-
 @DriftAccessor(
   tables: [
     Tracks,
@@ -63,9 +56,8 @@ class TrackWithOrder {
 class LibraryDao extends DatabaseAccessor<AppDatabase> with _$LibraryDaoMixin {
   LibraryDao(super.db);
 
-  Expression<bool> _isLibraryVisibleFilter() {
-    return tracks.isAvailable.equals(true) &
-        tracks.userHidden.equals(false) &
+  Expression<bool> _isEligibleForLibrary() {
+    return tracks.userHidden.equals(false) &
         (tracks.userIncluded.equals(true) |
             tracks.durationMs.isNull() |
             tracks.durationMs.isBiggerOrEqualValue(
@@ -73,61 +65,64 @@ class LibraryDao extends DatabaseAccessor<AppDatabase> with _$LibraryDaoMixin {
             ));
   }
 
+  Expression<bool> _isLibraryVisibleFilter() {
+    return tracks.isAvailable.equals(true) & _isEligibleForLibrary();
+  }
+
   Expression<bool> _isDurationExcludedFilter() {
-    return tracks.isAvailable.equals(true) &
-        (tracks.userHidden.equals(true) |
-            (tracks.userIncluded.equals(false) &
-                tracks.durationMs.isNotNull() &
-                tracks.durationMs.isSmallerThanValue(
-                  AppConstants.minAutoIncludeDurationMs,
-                )));
+    return tracks.isAvailable.equals(true) & _isEligibleForLibrary().not();
   }
 
   bool _isTrackRowVisibleInLibrary(TrackRow row) {
     if (!row.isAvailable || row.userHidden) return false;
     if (row.userIncluded) return true;
     final dur = row.durationMs;
-    if (dur == null) return true;
-    return dur >= AppConstants.minAutoIncludeDurationMs;
+    return dur == null || dur >= AppConstants.minAutoIncludeDurationMs;
   }
 
-  /// Watches all available tracks visible in the library, ordered by persistent
-  /// manual [LibraryOrders.position].
-  Stream<List<TrackRow>> watchAvailableTracksOrdered() {
-    final query =
-        select(tracks).join([
-            innerJoin(
-              libraryOrders,
-              libraryOrders.trackId.equalsExp(tracks.id),
-            ),
-          ])
-          ..where(_isLibraryVisibleFilter())
-          ..orderBy([
-            OrderingTerm.asc(libraryOrders.position),
-            OrderingTerm.asc(tracks.id),
-          ]);
+  JoinedSelectStatement<HasResultSet, dynamic> _availableTracksOrderedQuery({
+    Expression<bool>? extraWhere,
+  }) {
+    final whereExpr = extraWhere == null
+        ? _isLibraryVisibleFilter()
+        : (_isLibraryVisibleFilter() & extraWhere);
+    return select(tracks).join([
+        innerJoin(libraryOrders, libraryOrders.trackId.equalsExp(tracks.id)),
+      ])
+      ..where(whereExpr)
+      ..orderBy([
+        OrderingTerm.asc(libraryOrders.position),
+        OrderingTerm.asc(tracks.id),
+      ]);
+  }
 
-    return query.watch().map(
-      (rows) => rows.map((row) => row.readTable(tracks)).toList(),
+  Future<int> _nextLibraryOrderPosition() async {
+    final maxPosExp = libraryOrders.position.max();
+    final maxPosRow = await (selectOnly(
+      libraryOrders,
+    )..addColumns([maxPosExp])).getSingleOrNull();
+    return (maxPosRow?.read(maxPosExp) ?? -1) + 1;
+  }
+
+  Stream<List<TrackRow>> watchAvailableTracksOrdered() {
+    return _availableTracksOrderedQuery().watch().map(
+      (rows) => [for (final row in rows) row.readTable(tracks)],
     );
   }
 
   Future<List<TrackRow>> getAvailableTracksOrdered() async {
-    final query =
-        select(tracks).join([
-            innerJoin(
-              libraryOrders,
-              libraryOrders.trackId.equalsExp(tracks.id),
-            ),
-          ])
-          ..where(_isLibraryVisibleFilter())
-          ..orderBy([
-            OrderingTerm.asc(libraryOrders.position),
-            OrderingTerm.asc(tracks.id),
-          ]);
+    final rows = await _availableTracksOrderedQuery().get();
+    return [for (final row in rows) row.readTable(tracks)];
+  }
 
-    final rows = await query.get();
-    return rows.map((row) => row.readTable(tracks)).toList();
+  /// Lightweight O(1) check used during startup to decide whether an initial
+  /// scan is needed without loading every track row into memory.
+  Future<bool> hasAnyVisibleTrack() async {
+    final query = selectOnly(tracks)
+      ..addColumns([tracks.id])
+      ..where(_isLibraryVisibleFilter())
+      ..limit(1);
+    return (await query.getSingleOrNull()) != null;
   }
 
   /// Watches tracks excluded from Library — either shorter than 2 minutes or
@@ -157,11 +152,7 @@ class LibraryDao extends DatabaseAccessor<AppDatabase> with _$LibraryDaoMixin {
           libraryOrders,
         )..where((o) => o.trackId.equals(trackId))).getSingleOrNull();
         if (existingOrder == null) {
-          final maxPosExp = libraryOrders.position.max();
-          final maxPosRow = await (selectOnly(
-            libraryOrders,
-          )..addColumns([maxPosExp])).getSingleOrNull();
-          final nextPosition = (maxPosRow?.read(maxPosExp) ?? -1) + 1;
+          final nextPosition = await _nextLibraryOrderPosition();
           await into(libraryOrders).insert(
             LibraryOrdersCompanion.insert(
               trackId: Value(trackId),
@@ -181,27 +172,12 @@ class LibraryDao extends DatabaseAccessor<AppDatabase> with _$LibraryDaoMixin {
       return watchAvailableTracksOrdered();
     }
     final pattern = '%${_escapeLike(trimmed.toLowerCase())}%';
-    final query =
-        select(tracks).join([
-            innerJoin(
-              libraryOrders,
-              libraryOrders.trackId.equalsExp(tracks.id),
-            ),
-          ])
-          ..where(
-            _isLibraryVisibleFilter() &
-                (tracks.title.lower().like(pattern) |
-                    tracks.artist.lower().like(pattern) |
-                    tracks.album.lower().like(pattern)),
-          )
-          ..orderBy([
-            OrderingTerm.asc(libraryOrders.position),
-            OrderingTerm.asc(tracks.id),
-          ]);
-
-    return query.watch().map(
-      (rows) => rows.map((row) => row.readTable(tracks)).toList(),
-    );
+    return _availableTracksOrderedQuery(
+      extraWhere:
+          tracks.title.lower().like(pattern, escapeChar: r'\') |
+          tracks.artist.lower().like(pattern, escapeChar: r'\') |
+          tracks.album.lower().like(pattern, escapeChar: r'\'),
+    ).watch().map((rows) => [for (final row in rows) row.readTable(tracks)]);
   }
 
   Future<TrackRow?> getTrackById(int trackId) {
@@ -212,10 +188,16 @@ class LibraryDao extends DatabaseAccessor<AppDatabase> with _$LibraryDaoMixin {
 
   Future<List<TrackRow>> getTracksByIds(List<int> trackIds) async {
     if (trackIds.isEmpty) return const [];
-    final rows = await (select(
-      tracks,
-    )..where((t) => t.id.isIn(trackIds))).get();
-    final map = {for (final row in rows) row.id: row};
+    final map = <int, TrackRow>{};
+    for (final chunk in chunked(
+      trackIds.toSet().toList(),
+      AppConstants.sqlInChunkSize,
+    )) {
+      final rows = await (select(tracks)..where((t) => t.id.isIn(chunk))).get();
+      for (final row in rows) {
+        map[row.id] = row;
+      }
+    }
     return [
       for (final id in trackIds)
         if (map[id] != null) map[id]!,
@@ -233,24 +215,36 @@ class LibraryDao extends DatabaseAccessor<AppDatabase> with _$LibraryDaoMixin {
     if (items.isEmpty) return const [];
     final timestamp = nowMs ?? DateTime.now().millisecondsSinceEpoch;
 
+    // Deduplicate intra-batch collisions on (volumeName, mediaStoreId) so
+    // duplicate scanner rows never trigger a UNIQUE constraint violation.
+    final dedupedByKey = <String, UpsertTrackInput>{
+      for (final item in items) item.identityKey: item,
+    };
+    final uniqueItems = dedupedByKey.values.toList();
+
     return transaction(() async {
       final seenTrackIds = <int>[];
+      final existingSeenIds = <int>[];
+      final existingUpdates = <(int, TracksCompanion)>[];
       final newTrackCandidates = <_NewTrackCandidate>[];
 
-      // Fetch existing rows matching this batch's mediaStoreIds for fast lookup.
-      final mediaIds = items.map((e) => e.mediaStoreId).toSet().toList();
-      final existingRows = await (select(
-        tracks,
-      )..where((t) => t.mediaStoreId.isIn(mediaIds))).get();
-      final existingByKey = <String, TrackRow>{
-        for (final row in existingRows)
-          '${row.volumeName}::${row.mediaStoreId}': row,
-      };
+      // Fetch existing rows matching this batch's mediaStoreIds in SQL-safe chunks.
+      final mediaIds = uniqueItems.map((e) => e.mediaStoreId).toSet().toList();
+      final existingByKey = <String, TrackRow>{};
+      for (final chunk in chunked(mediaIds, AppConstants.sqlInChunkSize)) {
+        final rows = await (select(
+          tracks,
+        )..where((t) => t.mediaStoreId.isIn(chunk))).get();
+        for (final row in rows) {
+          existingByKey['${row.volumeName}::${row.mediaStoreId}'] = row;
+        }
+      }
 
-      for (final item in items) {
+      for (final item in uniqueItems) {
         final existing = existingByKey[item.identityKey];
         if (existing != null) {
-          await (update(tracks)..where((t) => t.id.equals(existing.id))).write(
+          existingUpdates.add((
+            existing.id,
             TracksCompanion(
               contentUri: Value(item.contentUri),
               title: existing.hasCustomTitle
@@ -268,8 +262,9 @@ class LibraryDao extends DatabaseAccessor<AppDatabase> with _$LibraryDaoMixin {
               isAvailable: const Value(true),
               updatedAtMs: Value(timestamp),
             ),
-          );
+          ));
           seenTrackIds.add(existing.id);
+          existingSeenIds.add(existing.id);
         } else {
           final insertedId = await into(tracks).insert(
             TracksCompanion.insert(
@@ -302,6 +297,17 @@ class LibraryDao extends DatabaseAccessor<AppDatabase> with _$LibraryDaoMixin {
         }
       }
 
+      if (existingUpdates.isNotEmpty) {
+        await batch((b) {
+          for (final (trackId, companion) in existingUpdates) {
+            b.update(tracks, companion, where: (t) => t.id.equals(trackId));
+          }
+        });
+      }
+
+      // Build the combined list of track IDs that need new library_order rows:
+      // deterministically sorted new tracks first, plus any self-healed existing rows.
+      final orderIdsToInsert = <int>[];
       if (newTrackCandidates.isNotEmpty) {
         // Deterministic initial/append order: title ASC, artist ASC, id ASC.
         newTrackCandidates.sort((a, b) {
@@ -311,43 +317,35 @@ class LibraryDao extends DatabaseAccessor<AppDatabase> with _$LibraryDaoMixin {
           if (artistCmp != 0) return artistCmp;
           return a.id.compareTo(b.id);
         });
-
-        final maxPosExp = libraryOrders.position.max();
-        final maxPosRow = await (selectOnly(
-          libraryOrders,
-        )..addColumns([maxPosExp])).getSingleOrNull();
-        var nextPosition = (maxPosRow?.read(maxPosExp) ?? -1) + 1;
-
-        await batch((b) {
-          for (final candidate in newTrackCandidates) {
-            b.insert(
-              libraryOrders,
-              LibraryOrdersCompanion.insert(
-                trackId: Value(candidate.id),
-                position: nextPosition++,
-              ),
-              mode: InsertMode.insertOrIgnore,
-            );
-          }
-        });
+        for (final candidate in newTrackCandidates) {
+          orderIdsToInsert.add(candidate.id);
+        }
       }
 
-      // Ensure every seen track has a library_order row (defensive repair).
-      final existingOrders = await (select(
-        libraryOrders,
-      )..where((o) => o.trackId.isIn(seenTrackIds))).get();
-      final orderedIds = existingOrders.map((e) => e.trackId).toSet();
-      final missingOrderIds = seenTrackIds
-          .where((id) => !orderedIds.contains(id))
-          .toList();
-      if (missingOrderIds.isNotEmpty) {
-        final maxPosExp = libraryOrders.position.max();
-        final maxPosRow = await (selectOnly(
-          libraryOrders,
-        )..addColumns([maxPosExp])).getSingleOrNull();
-        var nextPosition = (maxPosRow?.read(maxPosExp) ?? -1) + 1;
+      if (existingSeenIds.isNotEmpty) {
+        final orderedIds = <int>{};
+        for (final chunk in chunked(
+          existingSeenIds,
+          AppConstants.sqlInChunkSize,
+        )) {
+          final existingOrders = await (select(
+            libraryOrders,
+          )..where((o) => o.trackId.isIn(chunk))).get();
+          for (final row in existingOrders) {
+            orderedIds.add(row.trackId);
+          }
+        }
+        for (final id in existingSeenIds) {
+          if (!orderedIds.contains(id)) {
+            orderIdsToInsert.add(id);
+          }
+        }
+      }
+
+      if (orderIdsToInsert.isNotEmpty) {
+        var nextPosition = await _nextLibraryOrderPosition();
         await batch((b) {
-          for (final id in missingOrderIds) {
+          for (final id in orderIdsToInsert) {
             b.insert(
               libraryOrders,
               LibraryOrdersCompanion.insert(
@@ -382,12 +380,7 @@ class LibraryDao extends DatabaseAccessor<AppDatabase> with _$LibraryDaoMixin {
       ];
 
       var updatedCount = 0;
-      const chunkSize = 400;
-      for (var i = 0; i < missingIds.length; i += chunkSize) {
-        final chunk = missingIds.sublist(
-          i,
-          (i + chunkSize).clamp(0, missingIds.length),
-        );
+      for (final chunk in chunked(missingIds, AppConstants.sqlInChunkSize)) {
         updatedCount += await (update(tracks)..where((t) => t.id.isIn(chunk)))
             .write(
               TracksCompanion(
@@ -399,7 +392,7 @@ class LibraryDao extends DatabaseAccessor<AppDatabase> with _$LibraryDaoMixin {
 
       await into(scanStates).insertOnConflictUpdate(
         ScanStatesCompanion.insert(
-          id: const Value(1),
+          id: const Value(AppConstants.singletonRowId),
           lastSuccessfulScanAtMs: Value(timestamp),
           lastFullReconciliationAtMs: Value(timestamp),
         ),
@@ -410,48 +403,10 @@ class LibraryDao extends DatabaseAccessor<AppDatabase> with _$LibraryDaoMixin {
 
   /// Persists a manual library reorder transactionally while preserving the
   /// positions of unavailable tracks and leaving every playlist untouched.
-  Future<void> reorderAvailableLibrary(int oldIndex, int newIndex) async {
-    await transaction(() async {
-      final joined =
-          await (select(libraryOrders).join([
-                innerJoin(tracks, tracks.id.equalsExp(libraryOrders.trackId)),
-              ])..orderBy([
-                OrderingTerm.asc(libraryOrders.position),
-                OrderingTerm.asc(libraryOrders.trackId),
-              ]))
-              .get();
-
-      final fullIds = <int>[];
-      final availableSlotIndexes = <int>[];
-      final availableIds = <int>[];
-
-      for (var i = 0; i < joined.length; i++) {
-        final orderRow = joined[i].readTable(libraryOrders);
-        final trackRow = joined[i].readTable(tracks);
-        fullIds.add(orderRow.trackId);
-        if (_isTrackRowVisibleInLibrary(trackRow)) {
-          availableSlotIndexes.add(i);
-          availableIds.add(orderRow.trackId);
-        }
-      }
-
-      if (availableIds.isEmpty) return;
-
-      final reorderedAvailable = reorderList(availableIds, oldIndex, newIndex);
-      for (var i = 0; i < availableSlotIndexes.length; i++) {
-        fullIds[availableSlotIndexes[i]] = reorderedAvailable[i];
-      }
-
-      await batch((b) {
-        for (var pos = 0; pos < fullIds.length; pos++) {
-          b.update(
-            libraryOrders,
-            LibraryOrdersCompanion(position: Value(pos)),
-            where: (tbl) => tbl.trackId.equals(fullIds[pos]),
-          );
-        }
-      });
-    });
+  Future<void> reorderAvailableLibrary(int oldIndex, int newIndex) {
+    return _updateVisibleLibraryOrder(
+      (visibleIds) => reorderList(visibleIds, oldIndex, newIndex),
+    );
   }
 
   /// Replaces the manual library order for currently visible tracks with
@@ -459,6 +414,27 @@ class LibraryDao extends DatabaseAccessor<AppDatabase> with _$LibraryDaoMixin {
   /// leaving every playlist untouched.
   Future<void> setAvailableLibraryOrder(List<int> orderedVisibleIds) async {
     if (orderedVisibleIds.isEmpty) return;
+    await _updateVisibleLibraryOrder((visibleIds) {
+      final visibleSet = visibleIds.toSet();
+      final next = <int>[];
+      final placed = <int>{};
+      for (final id in orderedVisibleIds) {
+        if (visibleSet.contains(id) && placed.add(id)) {
+          next.add(id);
+        }
+      }
+      for (final id in visibleIds) {
+        if (placed.add(id)) {
+          next.add(id);
+        }
+      }
+      return next;
+    });
+  }
+
+  Future<void> _updateVisibleLibraryOrder(
+    List<int> Function(List<int> visibleIds) transform,
+  ) async {
     await transaction(() async {
       final joined =
           await (select(libraryOrders).join([
@@ -470,45 +446,36 @@ class LibraryDao extends DatabaseAccessor<AppDatabase> with _$LibraryDaoMixin {
               .get();
 
       final fullIds = <int>[];
-      final availableSlotIndexes = <int>[];
-      final availableIdSet = <int>{};
+      final currentPositions = <int, int>{};
+      final visibleSlots = <int>[];
+      final visibleIds = <int>[];
 
       for (var i = 0; i < joined.length; i++) {
         final orderRow = joined[i].readTable(libraryOrders);
         final trackRow = joined[i].readTable(tracks);
         fullIds.add(orderRow.trackId);
+        currentPositions[orderRow.trackId] = orderRow.position;
         if (_isTrackRowVisibleInLibrary(trackRow)) {
-          availableSlotIndexes.add(i);
-          availableIdSet.add(orderRow.trackId);
+          visibleSlots.add(i);
+          visibleIds.add(orderRow.trackId);
         }
       }
 
-      if (availableSlotIndexes.isEmpty) return;
+      if (visibleIds.isEmpty) return;
 
-      final nextAvailable = <int>[];
-      final placed = <int>{};
-      for (final id in orderedVisibleIds) {
-        if (availableIdSet.contains(id) && placed.add(id)) {
-          nextAvailable.add(id);
-        }
-      }
-      for (final slotIdx in availableSlotIndexes) {
-        final id = fullIds[slotIdx];
-        if (placed.add(id)) {
-          nextAvailable.add(id);
-        }
-      }
-
-      for (var i = 0; i < availableSlotIndexes.length; i++) {
-        fullIds[availableSlotIndexes[i]] = nextAvailable[i];
+      final reordered = transform(visibleIds);
+      for (var i = 0; i < visibleSlots.length; i++) {
+        fullIds[visibleSlots[i]] = reordered[i];
       }
 
       await batch((b) {
         for (var pos = 0; pos < fullIds.length; pos++) {
+          final trackId = fullIds[pos];
+          if (currentPositions[trackId] == pos) continue;
           b.update(
             libraryOrders,
             LibraryOrdersCompanion(position: Value(pos)),
-            where: (tbl) => tbl.trackId.equals(fullIds[pos]),
+            where: (tbl) => tbl.trackId.equals(trackId),
           );
         }
       });
@@ -554,7 +521,7 @@ class LibraryDao extends DatabaseAccessor<AppDatabase> with _$LibraryDaoMixin {
       await (update(playbackStates)..where(
             (ps) =>
                 ps.currentTrackId.equals(trackId) &
-                ps.contextType.equals('library'),
+                ps.contextType.equals(AppConstants.libraryContextWireValue),
           ))
           .write(
             PlaybackStatesCompanion(
@@ -590,12 +557,6 @@ class LibraryDao extends DatabaseAccessor<AppDatabase> with _$LibraryDaoMixin {
         for (final row in affectedMemberships) row.playlistId,
       };
 
-      await (delete(
-        playlistTracks,
-      )..where((pt) => pt.trackId.equals(trackId))).go();
-      await (delete(
-        libraryOrders,
-      )..where((o) => o.trackId.equals(trackId))).go();
       await (update(
         playbackStates,
       )..where((ps) => ps.currentTrackId.equals(trackId))).write(
@@ -604,57 +565,22 @@ class LibraryDao extends DatabaseAccessor<AppDatabase> with _$LibraryDaoMixin {
           updatedAtMs: Value(timestamp),
         ),
       );
+      // Foreign-key ON DELETE CASCADE removes playlist_tracks & library_order rows.
       await (delete(tracks)..where((t) => t.id.equals(trackId))).go();
 
-      await _renormalizePlaylists(affectedPlaylistIds, timestamp);
+      for (final playlistId in affectedPlaylistIds) {
+        await attachedDatabase.playlistDao.renormalizeAndTouch(
+          playlistId,
+          timestamp,
+        );
+      }
     });
   }
 
-  Future<void> _renormalizePlaylists(
-    Set<String> playlistIds,
-    int timestamp,
-  ) async {
-    for (final playlistId in playlistIds) {
-      final remaining =
-          await (select(playlistTracks)
-                ..where((pt) => pt.playlistId.equals(playlistId))
-                ..orderBy([(pt) => OrderingTerm.asc(pt.position)]))
-              .get();
-
-      await batch((b) {
-        for (var pos = 0; pos < remaining.length; pos++) {
-          b.update(
-            playlistTracks,
-            PlaylistTracksCompanion(position: Value(pos)),
-            where: (tbl) =>
-                tbl.playlistId.equals(playlistId) &
-                tbl.trackId.equals(remaining[pos].trackId),
-          );
-        }
-      });
-
-      await (update(playlists)..where((p) => p.id.equals(playlistId))).write(
-        PlaylistsCompanion(updatedAtMs: Value(timestamp)),
-      );
-    }
-  }
-
-  Stream<ScanStateRow?> watchScanState() {
-    return (select(
-      scanStates,
-    )..where((s) => s.id.equals(1))).watchSingleOrNull();
-  }
-
   Future<ScanStateRow?> getScanState() {
-    return (select(scanStates)..where((s) => s.id.equals(1))).getSingleOrNull();
-  }
-
-  Stream<int> watchAvailableTrackCount() {
-    final countExp = tracks.id.count();
-    final query = selectOnly(tracks)
-      ..addColumns([countExp])
-      ..where(_isLibraryVisibleFilter());
-    return query.watchSingle().map((row) => row.read(countExp) ?? 0);
+    return (select(scanStates)
+          ..where((s) => s.id.equals(AppConstants.singletonRowId)))
+        .getSingleOrNull();
   }
 
   String _escapeLike(String input) {

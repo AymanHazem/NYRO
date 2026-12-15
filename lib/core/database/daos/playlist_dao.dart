@@ -2,7 +2,7 @@ import 'package:drift/drift.dart';
 
 import '../../constants/app_constants.dart';
 import '../../errors/app_failure.dart';
-import '../../utils/formatters.dart';
+import '../../utils/list_reorder.dart';
 import '../app_database.dart';
 import '../tables/tables.dart';
 
@@ -41,6 +41,14 @@ class PlaylistDao extends DatabaseAccessor<AppDatabase>
     with _$PlaylistDaoMixin {
   PlaylistDao(super.db);
 
+  String _requirePlaylistName(String rawName) {
+    final name = rawName.trim();
+    if (name.isEmpty) {
+      throw const ValidationFailure('Playlist name cannot be empty.');
+    }
+    return name;
+  }
+
   Stream<List<PlaylistSummaryRow>> watchPlaylistsWithSummary() {
     final query =
         select(playlists).join([
@@ -56,14 +64,13 @@ class PlaylistDao extends DatabaseAccessor<AppDatabase>
 
     return query.watch().map((rows) {
       final byId = <String, _SummaryAccumulator>{};
-      final order = <String>[];
 
       for (final row in rows) {
         final playlist = row.readTable(playlists);
-        final acc = byId.putIfAbsent(playlist.id, () {
-          order.add(playlist.id);
-          return _SummaryAccumulator(playlist);
-        });
+        final acc = byId.putIfAbsent(
+          playlist.id,
+          () => _SummaryAccumulator(playlist),
+        );
 
         final membership = row.readTableOrNull(playlistTracks);
         final track = row.readTableOrNull(tracks);
@@ -78,13 +85,13 @@ class PlaylistDao extends DatabaseAccessor<AppDatabase>
       }
 
       return [
-        for (final id in order)
+        for (final acc in byId.values)
           PlaylistSummaryRow(
-            playlist: byId[id]!.playlist,
-            trackCount: byId[id]!.count,
-            totalDurationMs: byId[id]!.durationMs,
-            coverContentUri: byId[id]!.coverContentUri,
-            coverAlbumId: byId[id]!.coverAlbumId,
+            playlist: acc.playlist,
+            trackCount: acc.count,
+            totalDurationMs: acc.durationMs,
+            coverContentUri: acc.coverContentUri,
+            coverAlbumId: acc.coverAlbumId,
           ),
       ];
     });
@@ -102,53 +109,40 @@ class PlaylistDao extends DatabaseAccessor<AppDatabase>
     )..where((p) => p.id.equals(playlistId))).getSingleOrNull();
   }
 
-  Stream<List<PlaylistTrackItemRow>> watchPlaylistTracks(String playlistId) {
-    final query =
-        select(playlistTracks).join([
-            innerJoin(tracks, tracks.id.equalsExp(playlistTracks.trackId)),
-          ])
-          ..where(playlistTracks.playlistId.equals(playlistId))
-          ..orderBy([
-            OrderingTerm.asc(playlistTracks.position),
-            OrderingTerm.asc(playlistTracks.addedAtMs),
-          ]);
+  JoinedSelectStatement<HasResultSet, dynamic> _playlistTracksQuery(
+    String playlistId,
+  ) {
+    return select(playlistTracks)
+        .join([innerJoin(tracks, tracks.id.equalsExp(playlistTracks.trackId))])
+      ..where(playlistTracks.playlistId.equals(playlistId))
+      ..orderBy([
+        OrderingTerm.asc(playlistTracks.position),
+        OrderingTerm.asc(playlistTracks.addedAtMs),
+      ]);
+  }
 
-    return query.watch().map(
-      (rows) => rows
-          .map(
-            (row) => PlaylistTrackItemRow(
-              track: row.readTable(tracks),
-              position: row.readTable(playlistTracks).position,
-              addedAtMs: row.readTable(playlistTracks).addedAtMs,
-            ),
-          )
-          .toList(),
-    );
+  List<PlaylistTrackItemRow> _mapPlaylistTrackRows(List<TypedResult> rows) {
+    return [
+      for (final row in rows)
+        () {
+          final membership = row.readTable(playlistTracks);
+          return PlaylistTrackItemRow(
+            track: row.readTable(tracks),
+            position: membership.position,
+            addedAtMs: membership.addedAtMs,
+          );
+        }(),
+    ];
+  }
+
+  Stream<List<PlaylistTrackItemRow>> watchPlaylistTracks(String playlistId) {
+    return _playlistTracksQuery(playlistId).watch().map(_mapPlaylistTrackRows);
   }
 
   Future<List<PlaylistTrackItemRow>> getPlaylistTracks(
     String playlistId,
   ) async {
-    final query =
-        select(playlistTracks).join([
-            innerJoin(tracks, tracks.id.equalsExp(playlistTracks.trackId)),
-          ])
-          ..where(playlistTracks.playlistId.equals(playlistId))
-          ..orderBy([
-            OrderingTerm.asc(playlistTracks.position),
-            OrderingTerm.asc(playlistTracks.addedAtMs),
-          ]);
-
-    final rows = await query.get();
-    return rows
-        .map(
-          (row) => PlaylistTrackItemRow(
-            track: row.readTable(tracks),
-            position: row.readTable(playlistTracks).position,
-            addedAtMs: row.readTable(playlistTracks).addedAtMs,
-          ),
-        )
-        .toList();
+    return _mapPlaylistTrackRows(await _playlistTracksQuery(playlistId).get());
   }
 
   Future<PlaylistRow> createPlaylist({
@@ -156,17 +150,8 @@ class PlaylistDao extends DatabaseAccessor<AppDatabase>
     required String rawName,
     int? nowMs,
   }) async {
-    final name = rawName.trim();
-    if (name.isEmpty) {
-      throw const ValidationFailure('Playlist name cannot be empty.');
-    }
+    final name = _requirePlaylistName(rawName);
     final timestamp = nowMs ?? DateTime.now().millisecondsSinceEpoch;
-    final row = PlaylistRow(
-      id: id,
-      name: name,
-      createdAtMs: timestamp,
-      updatedAtMs: timestamp,
-    );
     await into(playlists).insert(
       PlaylistsCompanion.insert(
         id: id,
@@ -175,7 +160,12 @@ class PlaylistDao extends DatabaseAccessor<AppDatabase>
         updatedAtMs: timestamp,
       ),
     );
-    return row;
+    return PlaylistRow(
+      id: id,
+      name: name,
+      createdAtMs: timestamp,
+      updatedAtMs: timestamp,
+    );
   }
 
   Future<void> renamePlaylist({
@@ -183,24 +173,17 @@ class PlaylistDao extends DatabaseAccessor<AppDatabase>
     required String rawName,
     int? nowMs,
   }) async {
-    final name = rawName.trim();
-    if (name.isEmpty) {
-      throw const ValidationFailure('Playlist name cannot be empty.');
-    }
+    final name = _requirePlaylistName(rawName);
     final timestamp = nowMs ?? DateTime.now().millisecondsSinceEpoch;
     await (update(playlists)..where((p) => p.id.equals(playlistId))).write(
       PlaylistsCompanion(name: Value(name), updatedAtMs: Value(timestamp)),
     );
   }
 
-  /// Deletes playlist and its membership rows (via cascade) without deleting tracks.
+  /// Deletes playlist and its membership rows (via foreign-key cascade)
+  /// without touching tracks.
   Future<void> deletePlaylist(String playlistId) async {
-    await transaction(() async {
-      await (delete(
-        playlistTracks,
-      )..where((pt) => pt.playlistId.equals(playlistId))).go();
-      await (delete(playlists)..where((p) => p.id.equals(playlistId))).go();
-    });
+    await (delete(playlists)..where((p) => p.id.equals(playlistId))).go();
   }
 
   /// Adds tracks to a playlist, ignoring duplicates and appending new ones in order.
@@ -211,43 +194,7 @@ class PlaylistDao extends DatabaseAccessor<AppDatabase>
   }) async {
     if (trackIds.isEmpty) return 0;
     final timestamp = nowMs ?? DateTime.now().millisecondsSinceEpoch;
-
-    return transaction(() async {
-      final existing = await (select(
-        playlistTracks,
-      )..where((pt) => pt.playlistId.equals(playlistId))).get();
-      final existingIds = existing.map((e) => e.trackId).toSet();
-      var nextPosition = existing.isEmpty
-          ? 0
-          : existing.map((e) => e.position).reduce((a, b) => a > b ? a : b) + 1;
-
-      var added = 0;
-      await batch((b) {
-        for (final trackId in trackIds) {
-          if (existingIds.add(trackId)) {
-            b.insert(
-              playlistTracks,
-              PlaylistTracksCompanion.insert(
-                playlistId: playlistId,
-                trackId: trackId,
-                position: nextPosition++,
-                addedAtMs: timestamp,
-              ),
-              mode: InsertMode.insertOrIgnore,
-            );
-            added++;
-          }
-        }
-      });
-
-      if (added > 0) {
-        await (update(playlists)..where((p) => p.id.equals(playlistId))).write(
-          PlaylistsCompanion(updatedAtMs: Value(timestamp)),
-        );
-      }
-
-      return added;
-    });
+    return transaction(() => _addTracksInTx(playlistId, trackIds, timestamp));
   }
 
   /// Removes tracks from one playlist only, re-normalizing its remaining positions.
@@ -260,33 +207,13 @@ class PlaylistDao extends DatabaseAccessor<AppDatabase>
     final timestamp = nowMs ?? DateTime.now().millisecondsSinceEpoch;
 
     await transaction(() async {
-      await (delete(playlistTracks)..where(
-            (pt) =>
-                pt.playlistId.equals(playlistId) & pt.trackId.isIn(trackIds),
-          ))
-          .go();
-
-      final remaining =
-          await (select(playlistTracks)
-                ..where((pt) => pt.playlistId.equals(playlistId))
-                ..orderBy([(pt) => OrderingTerm.asc(pt.position)]))
-              .get();
-
-      await batch((b) {
-        for (var pos = 0; pos < remaining.length; pos++) {
-          b.update(
-            playlistTracks,
-            PlaylistTracksCompanion(position: Value(pos)),
-            where: (tbl) =>
-                tbl.playlistId.equals(playlistId) &
-                tbl.trackId.equals(remaining[pos].trackId),
-          );
-        }
-      });
-
-      await (update(playlists)..where((p) => p.id.equals(playlistId))).write(
-        PlaylistsCompanion(updatedAtMs: Value(timestamp)),
-      );
+      for (final chunk in chunked(trackIds, AppConstants.sqlInChunkSize)) {
+        await (delete(playlistTracks)..where(
+              (pt) => pt.playlistId.equals(playlistId) & pt.trackId.isIn(chunk),
+            ))
+            .go();
+      }
+      await renormalizeAndTouch(playlistId, timestamp);
     });
   }
 
@@ -311,26 +238,20 @@ class PlaylistDao extends DatabaseAccessor<AppDatabase>
 
       if (rows.isEmpty) return;
 
+      final currentPositions = {
+        for (final row in rows) row.trackId: row.position,
+      };
       final reorderedIds = reorderList(
-        rows.map((e) => e.trackId).toList(),
+        [for (final row in rows) row.trackId],
         oldIndex,
         newIndex,
       );
 
-      await batch((b) {
-        for (var pos = 0; pos < reorderedIds.length; pos++) {
-          b.update(
-            playlistTracks,
-            PlaylistTracksCompanion(position: Value(pos)),
-            where: (tbl) =>
-                tbl.playlistId.equals(playlistId) &
-                tbl.trackId.equals(reorderedIds[pos]),
-          );
-        }
-      });
-
-      await (update(playlists)..where((p) => p.id.equals(playlistId))).write(
-        PlaylistsCompanion(updatedAtMs: Value(timestamp)),
+      await _writePlaylistPositionsAndTouch(
+        playlistId: playlistId,
+        orderedTrackIds: reorderedIds,
+        currentPositions: currentPositions,
+        timestamp: timestamp,
       );
     });
   }
@@ -351,71 +272,22 @@ class PlaylistDao extends DatabaseAccessor<AppDatabase>
     return transaction(() async {
       await _ensureFavoritesPlaylist(timestamp);
 
-      final existing =
-          await (select(playlistTracks)..where(
+      final removed =
+          await (delete(playlistTracks)..where(
                 (pt) =>
                     pt.playlistId.equals(AppConstants.favoritesPlaylistId) &
                     pt.trackId.equals(trackId),
               ))
-              .getSingleOrNull();
+              .go();
 
-      if (existing != null) {
-        await (delete(playlistTracks)..where(
-              (pt) =>
-                  pt.playlistId.equals(AppConstants.favoritesPlaylistId) &
-                  pt.trackId.equals(trackId),
-            ))
-            .go();
-
-        final remaining =
-            await (select(playlistTracks)
-                  ..where(
-                    (pt) =>
-                        pt.playlistId.equals(AppConstants.favoritesPlaylistId),
-                  )
-                  ..orderBy([(pt) => OrderingTerm.asc(pt.position)]))
-                .get();
-
-        await batch((b) {
-          for (var pos = 0; pos < remaining.length; pos++) {
-            b.update(
-              playlistTracks,
-              PlaylistTracksCompanion(position: Value(pos)),
-              where: (tbl) =>
-                  tbl.playlistId.equals(AppConstants.favoritesPlaylistId) &
-                  tbl.trackId.equals(remaining[pos].trackId),
-            );
-          }
-        });
-
-        await (update(playlists)
-              ..where((p) => p.id.equals(AppConstants.favoritesPlaylistId)))
-            .write(PlaylistsCompanion(updatedAtMs: Value(timestamp)));
+      if (removed > 0) {
+        await renormalizeAndTouch(AppConstants.favoritesPlaylistId, timestamp);
         return false;
       }
 
-      final currentRows =
-          await (select(playlistTracks)..where(
-                (pt) => pt.playlistId.equals(AppConstants.favoritesPlaylistId),
-              ))
-              .get();
-      final nextPosition = currentRows.isEmpty
-          ? 0
-          : currentRows.map((e) => e.position).reduce((a, b) => a > b ? a : b) +
-                1;
-
-      await into(playlistTracks).insert(
-        PlaylistTracksCompanion.insert(
-          playlistId: AppConstants.favoritesPlaylistId,
-          trackId: trackId,
-          position: nextPosition,
-          addedAtMs: timestamp,
-        ),
-        mode: InsertMode.insertOrIgnore,
-      );
-      await (update(playlists)
-            ..where((p) => p.id.equals(AppConstants.favoritesPlaylistId)))
-          .write(PlaylistsCompanion(updatedAtMs: Value(timestamp)));
+      await _addTracksInTx(AppConstants.favoritesPlaylistId, [
+        trackId,
+      ], timestamp);
       return true;
     });
   }
@@ -425,57 +297,127 @@ class PlaylistDao extends DatabaseAccessor<AppDatabase>
     final timestamp = nowMs ?? DateTime.now().millisecondsSinceEpoch;
     return transaction(() async {
       await _ensureFavoritesPlaylist(timestamp);
-      final existing =
-          await (select(playlistTracks)..where(
-                (pt) =>
-                    pt.playlistId.equals(AppConstants.favoritesPlaylistId) &
-                    pt.trackId.equals(trackId),
-              ))
-              .getSingleOrNull();
-      if (existing != null) return false;
-
-      final currentRows =
-          await (select(playlistTracks)..where(
-                (pt) => pt.playlistId.equals(AppConstants.favoritesPlaylistId),
-              ))
-              .get();
-      final nextPosition = currentRows.isEmpty
-          ? 0
-          : currentRows.map((e) => e.position).reduce((a, b) => a > b ? a : b) +
-                1;
-
-      await into(playlistTracks).insert(
-        PlaylistTracksCompanion.insert(
-          playlistId: AppConstants.favoritesPlaylistId,
-          trackId: trackId,
-          position: nextPosition,
-          addedAtMs: timestamp,
-        ),
-        mode: InsertMode.insertOrIgnore,
-      );
-      await (update(playlists)
-            ..where((p) => p.id.equals(AppConstants.favoritesPlaylistId)))
-          .write(PlaylistsCompanion(updatedAtMs: Value(timestamp)));
-      return true;
+      final added = await _addTracksInTx(AppConstants.favoritesPlaylistId, [
+        trackId,
+      ], timestamp);
+      return added > 0;
     });
   }
 
-  Future<void> _ensureFavoritesPlaylist(int timestamp) async {
-    final existing =
-        await (select(playlists)
-              ..where((p) => p.id.equals(AppConstants.favoritesPlaylistId)))
+  /// Compacts contiguous 0..N-1 positions for [playlistId] and updates its
+  /// `updatedAtMs` timestamp. Safe to call inside an outer Drift transaction.
+  Future<void> renormalizeAndTouch(String playlistId, int timestamp) async {
+    final remaining =
+        await (select(playlistTracks)
+              ..where((pt) => pt.playlistId.equals(playlistId))
+              ..orderBy([(pt) => OrderingTerm.asc(pt.position)]))
+            .get();
+
+    await _writePlaylistPositionsAndTouch(
+      playlistId: playlistId,
+      orderedTrackIds: [for (final row in remaining) row.trackId],
+      currentPositions: {
+        for (final row in remaining) row.trackId: row.position,
+      },
+      timestamp: timestamp,
+    );
+  }
+
+  Future<int> _nextPosition(String playlistId) async {
+    final maxPosExp = playlistTracks.position.max();
+    final row =
+        await (selectOnly(playlistTracks)
+              ..addColumns([maxPosExp])
+              ..where(playlistTracks.playlistId.equals(playlistId)))
             .getSingleOrNull();
-    if (existing == null) {
-      await into(playlists).insert(
-        PlaylistsCompanion.insert(
-          id: AppConstants.favoritesPlaylistId,
-          name: AppConstants.favoritesPlaylistName,
-          createdAtMs: timestamp,
-          updatedAtMs: timestamp,
-        ),
-        mode: InsertMode.insertOrIgnore,
-      );
+    return (row?.read(maxPosExp) ?? -1) + 1;
+  }
+
+  Future<int> _addTracksInTx(
+    String playlistId,
+    List<int> trackIds,
+    int timestamp,
+  ) async {
+    final uniqueIncoming = trackIds.toSet().toList();
+    final existingIds = <int>{};
+    for (final chunk in chunked(uniqueIncoming, AppConstants.sqlInChunkSize)) {
+      final rows =
+          await (select(playlistTracks)..where(
+                (pt) =>
+                    pt.playlistId.equals(playlistId) & pt.trackId.isIn(chunk),
+              ))
+              .get();
+      for (final row in rows) {
+        existingIds.add(row.trackId);
+      }
     }
+
+    final toInsert = <int>[];
+    final seen = Set<int>.of(existingIds);
+    for (final trackId in trackIds) {
+      if (seen.add(trackId)) {
+        toInsert.add(trackId);
+      }
+    }
+    if (toInsert.isEmpty) return 0;
+
+    var nextPosition = await _nextPosition(playlistId);
+    await batch((b) {
+      for (final trackId in toInsert) {
+        b.insert(
+          playlistTracks,
+          PlaylistTracksCompanion.insert(
+            playlistId: playlistId,
+            trackId: trackId,
+            position: nextPosition++,
+            addedAtMs: timestamp,
+          ),
+          mode: InsertMode.insertOrIgnore,
+        );
+      }
+    });
+
+    await _touchPlaylist(playlistId, timestamp);
+    return toInsert.length;
+  }
+
+  Future<void> _writePlaylistPositionsAndTouch({
+    required String playlistId,
+    required List<int> orderedTrackIds,
+    required Map<int, int> currentPositions,
+    required int timestamp,
+  }) async {
+    await batch((b) {
+      for (var pos = 0; pos < orderedTrackIds.length; pos++) {
+        final trackId = orderedTrackIds[pos];
+        if (currentPositions[trackId] == pos) continue;
+        b.update(
+          playlistTracks,
+          PlaylistTracksCompanion(position: Value(pos)),
+          where: (tbl) =>
+              tbl.playlistId.equals(playlistId) & tbl.trackId.equals(trackId),
+        );
+      }
+    });
+    await _touchPlaylist(playlistId, timestamp);
+  }
+
+  Future<void> _touchPlaylist(String playlistId, int timestamp) {
+    return (update(playlists)..where((p) => p.id.equals(playlistId))).write(
+      PlaylistsCompanion(updatedAtMs: Value(timestamp)),
+    );
+  }
+
+  Future<void> _ensureFavoritesPlaylist(int timestamp) async {
+    await into(playlists).insert(
+      PlaylistsCompanion.insert(
+        id: AppConstants.favoritesPlaylistId,
+        name: AppConstants.favoritesPlaylistName,
+        createdAtMs: timestamp,
+        updatedAtMs: timestamp,
+      ),
+      mode: InsertMode.insertOrIgnore,
+    );
   }
 }
 

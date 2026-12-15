@@ -13,6 +13,7 @@ import '../../../shared/widgets/nyro_motion.dart';
 import '../../../shared/widgets/nyro_skeleton.dart';
 import '../../../shared/widgets/playlist_dialogs.dart';
 import '../domain/playlist.dart';
+import 'widgets/playlist_menu_button.dart';
 
 class PlaylistsScreen extends ConsumerWidget {
   const PlaylistsScreen({super.key});
@@ -112,19 +113,15 @@ class PlaylistsScreen extends ConsumerWidget {
   }
 }
 
-class _FeaturedPlaylistCard extends ConsumerWidget {
+class _FeaturedPlaylistCard extends StatelessWidget {
   const _FeaturedPlaylistCard({required this.summary});
 
   final PlaylistSummary summary;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
     final tokens = context.nyro;
     final textTheme = Theme.of(context).textTheme;
-    final playlist = summary.playlist;
-    final durationLabel = summary.totalDurationMs > 0
-        ? ' · ${formatDurationMs(summary.totalDurationMs)}'
-        : '';
 
     return NyroPressScale(
       pressedScale: 0.985,
@@ -133,7 +130,7 @@ class _FeaturedPlaylistCard extends ConsumerWidget {
         borderRadius: BorderRadius.circular(tokens.radiusLg),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
-          onTap: () => context.push('/playlists/${playlist.id}'),
+          onTap: () => context.push('/playlists/${summary.playlist.id}'),
           splashColor: tokens.accentTint,
           highlightColor: tokens.surfaceHighlight,
           child: DecoratedBox(
@@ -156,41 +153,15 @@ class _FeaturedPlaylistCard extends ConsumerWidget {
                 NyroSpacing.xs,
                 NyroSpacing.md,
               ),
-              child: Row(
-                children: [
-                  ArtworkThumbnail(
-                    contentUri: summary.coverContentUri,
-                    albumId: summary.coverAlbumId,
-                    size: 76,
-                    borderRadius: tokens.radiusMd,
-                  ),
-                  const SizedBox(width: NyroSpacing.md),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Text(
-                          playlist.name,
-                          textDirection: resolveTextDirection(
-                            playlist.name,
-                            fallback: Directionality.of(context),
-                          ),
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: textTheme.titleLarge,
-                        ),
-                        const SizedBox(height: 6),
-                        Text(
-                          '${formatTrackCount(summary.trackCount)}$durationLabel',
-                          style: textTheme.bodySmall
-                              ?.merge(NyroTheme.tabularStyle)
-                              .copyWith(color: tokens.inkSecondary),
-                        ),
-                      ],
-                    ),
-                  ),
-                  _PlaylistMenuButton(playlist: playlist),
-                ],
+              child: _PlaylistRowContent(
+                summary: summary,
+                artworkSize: 76,
+                artworkRadius: tokens.radiusMd,
+                gap: NyroSpacing.md,
+                titleStyle: textTheme.titleLarge,
+                titleMaxLines: 2,
+                subtitleGap: 6,
+                subtitleColor: tokens.inkSecondary,
               ),
             ),
           ),
@@ -200,69 +171,36 @@ class _FeaturedPlaylistCard extends ConsumerWidget {
   }
 }
 
-class _PlaylistListRow extends ConsumerWidget {
+class _PlaylistListRow extends StatelessWidget {
   const _PlaylistListRow({required this.summary});
 
   final PlaylistSummary summary;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
     final tokens = context.nyro;
     final textTheme = Theme.of(context).textTheme;
-    final playlist = summary.playlist;
-    final durationLabel = summary.totalDurationMs > 0
-        ? ' · ${formatDurationMs(summary.totalDurationMs)}'
-        : '';
 
     return Material(
       color: Colors.transparent,
       child: InkWell(
-        onTap: () => context.push('/playlists/${playlist.id}'),
+        onTap: () => context.push('/playlists/${summary.playlist.id}'),
         borderRadius: BorderRadius.circular(tokens.radiusMd),
         splashColor: tokens.accentTint,
         highlightColor: tokens.surfaceHighlight,
         child: Padding(
-          padding: const EdgeInsetsDirectional.fromSTEB(
-            0,
-            NyroSpacing.sm,
-            0,
-            NyroSpacing.sm,
+          padding: const EdgeInsetsDirectional.symmetric(
+            vertical: NyroSpacing.sm,
           ),
-          child: Row(
-            children: [
-              ArtworkThumbnail(
-                contentUri: summary.coverContentUri,
-                albumId: summary.coverAlbumId,
-                size: 56,
-                borderRadius: tokens.radiusSm,
-              ),
-              const SizedBox(width: NyroSpacing.sm),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Text(
-                      playlist.name,
-                      textDirection: resolveTextDirection(
-                        playlist.name,
-                        fallback: Directionality.of(context),
-                      ),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: textTheme.titleMedium,
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      '${formatTrackCount(summary.trackCount)}$durationLabel',
-                      style: textTheme.bodySmall
-                          ?.merge(NyroTheme.tabularStyle)
-                          .copyWith(color: tokens.inkMuted),
-                    ),
-                  ],
-                ),
-              ),
-              _PlaylistMenuButton(playlist: playlist),
-            ],
+          child: _PlaylistRowContent(
+            summary: summary,
+            artworkSize: 56,
+            artworkRadius: tokens.radiusSm,
+            gap: NyroSpacing.sm,
+            titleStyle: textTheme.titleMedium,
+            titleMaxLines: 1,
+            subtitleGap: 4,
+            subtitleColor: tokens.inkMuted,
           ),
         ),
       ),
@@ -270,53 +208,70 @@ class _PlaylistListRow extends ConsumerWidget {
   }
 }
 
-class _PlaylistMenuButton extends ConsumerWidget {
-  const _PlaylistMenuButton({required this.playlist});
+class _PlaylistRowContent extends StatelessWidget {
+  const _PlaylistRowContent({
+    required this.summary,
+    required this.artworkSize,
+    required this.artworkRadius,
+    required this.gap,
+    required this.titleStyle,
+    required this.titleMaxLines,
+    required this.subtitleGap,
+    required this.subtitleColor,
+  });
 
-  final Playlist playlist;
+  final PlaylistSummary summary;
+  final double artworkSize;
+  final double artworkRadius;
+  final double gap;
+  final TextStyle? titleStyle;
+  final int titleMaxLines;
+  final double subtitleGap;
+  final Color subtitleColor;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
     final tokens = context.nyro;
-    return PopupMenuButton<String>(
-      tooltip: 'Playlist options',
-      icon: Icon(Icons.more_vert_rounded, color: tokens.inkSecondary),
-      onSelected: (action) async {
-        if (action == 'rename') {
-          await showRenamePlaylistDialog(
-            context: context,
-            ref: ref,
-            playlist: playlist,
-          );
-        } else if (action == 'delete') {
-          await showDeletePlaylistDialog(
-            context: context,
-            ref: ref,
-            playlist: playlist,
-          );
-        }
-      },
-      itemBuilder: (context) => [
-        const PopupMenuItem(
-          value: 'rename',
-          child: Row(
+    final textTheme = Theme.of(context).textTheme;
+    final playlist = summary.playlist;
+
+    return Row(
+      children: [
+        ArtworkThumbnail(
+          contentUri: summary.coverContentUri,
+          albumId: summary.coverAlbumId,
+          size: artworkSize,
+          borderRadius: artworkRadius,
+        ),
+        SizedBox(width: gap),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Icon(Icons.edit_outlined, size: 18),
-              SizedBox(width: 10),
-              Text('Rename'),
+              Text(
+                playlist.name,
+                textDirection: resolveTextDirection(
+                  playlist.name,
+                  fallback: Directionality.of(context),
+                ),
+                maxLines: titleMaxLines,
+                overflow: TextOverflow.ellipsis,
+                style: titleStyle,
+              ),
+              SizedBox(height: subtitleGap),
+              Text(
+                formatPlaylistSubtitle(
+                  summary.trackCount,
+                  summary.totalDurationMs,
+                ),
+                style: textTheme.bodySmall
+                    ?.merge(NyroTheme.tabularStyle)
+                    .copyWith(color: subtitleColor),
+              ),
             ],
           ),
         ),
-        PopupMenuItem(
-          value: 'delete',
-          child: Row(
-            children: [
-              Icon(Icons.delete_outline_rounded, size: 18, color: tokens.error),
-              const SizedBox(width: 10),
-              Text('Delete', style: TextStyle(color: tokens.error)),
-            ],
-          ),
-        ),
+        PlaylistMenuButton(playlist: playlist, iconColor: tokens.inkSecondary),
       ],
     );
   }

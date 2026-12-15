@@ -7,6 +7,7 @@ import android.content.ClipData
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.content.IntentSender
 import android.content.pm.PackageManager
 import android.media.RingtoneManager
 import android.net.Uri
@@ -22,14 +23,13 @@ import java.util.concurrent.ExecutorService
 
 class TrackActionsHandler(
     private val appContext: Context,
+    private val activityProvider: () -> Activity?,
     private val mainHandler: Handler,
     private val workerExecutor: ExecutorService,
+    private val isDisposed: () -> Boolean,
 ) {
     companion object {
-        const val REQUEST_CODE_WRITE_SETTINGS = 4110
-        const val REQUEST_CODE_DELETE_TRACK = 4111
-        const val REQUEST_CODE_DELETE_TRACK_Q = 4112
-        const val REQUEST_CODE_WRITE_STORAGE_DELETE = 4113
+        private val FILENAME_SANITIZE_REGEX = Regex("[^\\p{L}\\p{N}._ -]")
     }
 
     private data class PendingRingtoneRequest(
@@ -48,7 +48,6 @@ class TrackActionsHandler(
     private var pendingDelete: PendingDeleteRequest? = null
 
     fun shareAudioTrack(
-        activity: Activity?,
         contentUriString: String,
         title: String?,
         mimeType: String?,
@@ -56,9 +55,7 @@ class TrackActionsHandler(
     ) {
         try {
             val uri = Uri.parse(contentUriString)
-            val resolvedMime = mimeType?.takeIf { it.isNotBlank() }
-                ?: appContext.contentResolver.getType(uri)
-                ?: "audio/*"
+            val resolvedMime = resolveMimeType(uri, mimeType, fallback = "audio/*")
 
             val shareIntent = Intent(Intent.ACTION_SEND).apply {
                 type = resolvedMime
@@ -75,6 +72,7 @@ class TrackActionsHandler(
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
 
+            val activity = activeActivity()
             if (activity != null) {
                 activity.startActivity(chooser)
             } else {
@@ -88,13 +86,13 @@ class TrackActionsHandler(
     }
 
     fun setAsRingtone(
-        activity: Activity?,
         contentUriString: String,
         title: String?,
         mimeType: String?,
         result: MethodChannel.Result,
     ) {
         if (!Settings.System.canWrite(appContext)) {
+            val activity = activeActivity()
             if (activity == null) {
                 result.success("permissionRequired")
                 return
@@ -115,7 +113,7 @@ class TrackActionsHandler(
                     Uri.parse("package:${appContext.packageName}"),
                 )
                 @Suppress("DEPRECATION")
-                activity.startActivityForResult(settingsIntent, REQUEST_CODE_WRITE_SETTINGS)
+                activity.startActivityForResult(settingsIntent, RequestCodes.WRITE_SETTINGS)
             } catch (e: Exception) {
                 pendingRingtone = null
                 result.error(
@@ -131,7 +129,6 @@ class TrackActionsHandler(
     }
 
     fun deleteTrackFromDevice(
-        activity: Activity?,
         contentUriString: String,
         result: MethodChannel.Result,
     ) {
@@ -141,78 +138,83 @@ class TrackActionsHandler(
         }
 
         val uri = Uri.parse(contentUriString)
+        // Reserve the slot synchronously on the main thread so concurrent
+        // delete calls cannot race past the guard while uriExists() runs.
+        val request = PendingDeleteRequest(uri = uri, result = result)
+        pendingDelete = request
 
-        workerExecutor.execute {
+        runBackground {
             if (!uriExists(uri)) {
-                mainHandler.post { result.success("deleted") }
-                return@execute
+                finishDelete(request) { result.success("deleted") }
+                return@runBackground
             }
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                mainHandler.post {
+                postMain {
+                    val activity = activeActivity()
                     if (activity == null) {
-                        result.error("NO_ACTIVITY", "Cannot confirm deletion without an active Activity.", null)
-                        return@post
+                        finishDeleteImmediate(request) {
+                            result.error(
+                                "NO_ACTIVITY",
+                                "Cannot confirm deletion without an active Activity.",
+                                null,
+                            )
+                        }
+                        return@postMain
                     }
                     try {
                         val pendingIntent = MediaStore.createDeleteRequest(
                             appContext.contentResolver,
                             listOf(uri),
                         )
-                        pendingDelete = PendingDeleteRequest(uri = uri, result = result)
-                        @Suppress("DEPRECATION")
-                        activity.startIntentSenderForResult(
-                            pendingIntent.intentSender,
-                            REQUEST_CODE_DELETE_TRACK,
-                            null,
-                            0,
-                            0,
-                            0,
+                        launchIntentSender(
+                            activity = activity,
+                            intentSender = pendingIntent.intentSender,
+                            requestCode = RequestCodes.DELETE_TRACK,
+                            request = request,
+                            fallbackMessage = "Unable to delete file.",
                         )
                     } catch (e: Exception) {
-                        pendingDelete = null
-                        result.error("DELETE_ERROR", e.message ?: "Unable to delete file.", null)
+                        finishDeleteImmediate(request) {
+                            result.error("DELETE_ERROR", e.message ?: "Unable to delete file.", null)
+                        }
                     }
                 }
-                return@execute
+                return@runBackground
             }
 
             if (Build.VERSION.SDK_INT == Build.VERSION_CODES.Q) {
                 try {
-                    val deletedRows = appContext.contentResolver.delete(uri, null, null)
-                    val gone = deletedRows > 0 || !uriExists(uri)
-                    mainHandler.post { result.success(if (gone) "deleted" else "failed") }
+                    val gone = deleteUriNow(uri)
+                    finishDelete(request) { result.success(if (gone) "deleted" else "failed") }
                 } catch (e: SecurityException) {
                     val recoverable = e as? RecoverableSecurityException
-                    if (recoverable == null || activity == null) {
-                        mainHandler.post {
-                            result.error("DELETE_ERROR", e.message ?: "Permission required to delete file.", null)
+                    postMain {
+                        val activity = activeActivity()
+                        if (recoverable == null || activity == null) {
+                            finishDeleteImmediate(request) {
+                                result.error(
+                                    "DELETE_ERROR",
+                                    e.message ?: "Permission required to delete file.",
+                                    null,
+                                )
+                            }
+                            return@postMain
                         }
-                        return@execute
-                    }
-                    mainHandler.post {
-                        try {
-                            pendingDelete = PendingDeleteRequest(uri = uri, result = result)
-                            @Suppress("DEPRECATION")
-                            activity.startIntentSenderForResult(
-                                recoverable.userAction.actionIntent.intentSender,
-                                REQUEST_CODE_DELETE_TRACK_Q,
-                                null,
-                                0,
-                                0,
-                                0,
-                            )
-                        } catch (sendEx: Exception) {
-                            pendingDelete = null
-                            result.error("DELETE_ERROR", sendEx.message ?: "Unable to confirm deletion.", null)
-                        }
+                        launchIntentSender(
+                            activity = activity,
+                            intentSender = recoverable.userAction.actionIntent.intentSender,
+                            requestCode = RequestCodes.DELETE_TRACK_Q,
+                            request = request,
+                            fallbackMessage = "Unable to confirm deletion.",
+                        )
                     }
                 } catch (e: Exception) {
-                    mainHandler.post {
+                    finishDelete(request) {
                         result.error("DELETE_ERROR", e.message ?: "Unable to delete file.", null)
                     }
                 }
-                return@execute
+                return@runBackground
             }
 
             // Android 8 - 9 (API 26 - 28)
@@ -221,28 +223,34 @@ class TrackActionsHandler(
                 Manifest.permission.WRITE_EXTERNAL_STORAGE,
             ) == PackageManager.PERMISSION_GRANTED
             if (!hasWrite) {
-                mainHandler.post {
+                postMain {
+                    val activity = activeActivity()
                     if (activity == null) {
-                        result.error("PERMISSION_DENIED", "Storage write permission is required.", null)
-                        return@post
+                        finishDeleteImmediate(request) {
+                            result.error(
+                                "PERMISSION_DENIED",
+                                "Storage write permission is required.",
+                                null,
+                            )
+                        }
+                        return@postMain
                     }
-                    pendingDelete = PendingDeleteRequest(uri = uri, result = result)
                     ActivityCompat.requestPermissions(
                         activity,
                         arrayOf(Manifest.permission.WRITE_EXTERNAL_STORAGE),
-                        REQUEST_CODE_WRITE_STORAGE_DELETE,
+                        RequestCodes.WRITE_STORAGE_DELETE,
                     )
                 }
-                return@execute
+                return@runBackground
             }
 
-            deleteLegacyUriAsync(uri, result)
+            deleteLegacyUri(request)
         }
     }
 
     fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?): Boolean {
         when (requestCode) {
-            REQUEST_CODE_WRITE_SETTINGS -> {
+            RequestCodes.WRITE_SETTINGS -> {
                 val req = pendingRingtone ?: return true
                 pendingRingtone = null
                 if (Settings.System.canWrite(appContext)) {
@@ -253,25 +261,21 @@ class TrackActionsHandler(
                 return true
             }
 
-            REQUEST_CODE_DELETE_TRACK -> {
+            RequestCodes.DELETE_TRACK -> {
                 val req = pendingDelete ?: return true
                 pendingDelete = null
-                if (resultCode == Activity.RESULT_OK) {
-                    req.result.success("deleted")
-                } else {
-                    req.result.success("cancelled")
-                }
+                req.result.success(if (resultCode == Activity.RESULT_OK) "deleted" else "cancelled")
                 return true
             }
 
-            REQUEST_CODE_DELETE_TRACK_Q -> {
+            RequestCodes.DELETE_TRACK_Q -> {
                 val req = pendingDelete ?: return true
                 pendingDelete = null
                 if (resultCode != Activity.RESULT_OK) {
                     req.result.success("cancelled")
                     return true
                 }
-                deleteLegacyUriAsync(req.uri, req.result)
+                runBackground { deleteLegacyUri(req) }
                 return true
             }
 
@@ -280,7 +284,7 @@ class TrackActionsHandler(
     }
 
     fun onRequestPermissionsResult(requestCode: Int, grantResults: IntArray): Boolean {
-        if (requestCode != REQUEST_CODE_WRITE_STORAGE_DELETE) {
+        if (requestCode != RequestCodes.WRITE_STORAGE_DELETE) {
             return false
         }
         val req = pendingDelete ?: return true
@@ -291,7 +295,7 @@ class TrackActionsHandler(
             req.result.success("cancelled")
             return true
         }
-        deleteLegacyUriAsync(req.uri, req.result)
+        runBackground { deleteLegacyUri(req) }
         return true
     }
 
@@ -300,13 +304,46 @@ class TrackActionsHandler(
         pendingDelete = null
     }
 
+    private fun activeActivity(): Activity? {
+        val activity = activityProvider() ?: return null
+        return if (activity.isFinishing || activity.isDestroyed) null else activity
+    }
+
+    private fun launchIntentSender(
+        activity: Activity,
+        intentSender: IntentSender,
+        requestCode: Int,
+        request: PendingDeleteRequest,
+        fallbackMessage: String,
+    ) {
+        try {
+            @Suppress("DEPRECATION")
+            activity.startIntentSenderForResult(intentSender, requestCode, null, 0, 0, 0)
+        } catch (e: Exception) {
+            finishDeleteImmediate(request) {
+                request.result.error("DELETE_ERROR", e.message ?: fallbackMessage, null)
+            }
+        }
+    }
+
+    private fun finishDelete(request: PendingDeleteRequest, reply: () -> Unit) {
+        postMain { finishDeleteImmediate(request, reply) }
+    }
+
+    private fun finishDeleteImmediate(request: PendingDeleteRequest, reply: () -> Unit) {
+        if (pendingDelete === request) {
+            pendingDelete = null
+        }
+        reply()
+    }
+
     private fun applyRingtoneAsync(
         contentUriString: String,
         title: String?,
         mimeType: String?,
         result: MethodChannel.Result,
     ) {
-        workerExecutor.execute {
+        runBackground {
             try {
                 val sourceUri = Uri.parse(contentUriString)
                 try {
@@ -315,8 +352,8 @@ class TrackActionsHandler(
                         RingtoneManager.TYPE_RINGTONE,
                         sourceUri,
                     )
-                    mainHandler.post { result.success("success") }
-                    return@execute
+                    postMain { result.success("success") }
+                    return@runBackground
                 } catch (_: Exception) {
                     // Fall back to copying into MediaStore Ringtones on strict OEM ROMs.
                 }
@@ -328,12 +365,12 @@ class TrackActionsHandler(
                         RingtoneManager.TYPE_RINGTONE,
                         fallbackUri,
                     )
-                    mainHandler.post { result.success("success") }
+                    postMain { result.success("success") }
                 } else {
-                    mainHandler.post { result.success("failed") }
+                    postMain { result.success("failed") }
                 }
             } catch (e: Exception) {
-                mainHandler.post {
+                postMain {
                     result.error("RINGTONE_ERROR", e.message ?: "Unable to set ringtone.", null)
                 }
             }
@@ -347,11 +384,10 @@ class TrackActionsHandler(
     ): Uri? {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return null
         val resolver = appContext.contentResolver
-        val resolvedMime = mimeType?.takeIf { it.isNotBlank() }
-            ?: resolver.getType(sourceUri)
-            ?: "audio/mpeg"
-        val cleanTitle = (title?.trim()?.takeIf { it.isNotEmpty() } ?: "NYRO_Ringtone")
-            .replace(Regex("[^a-zA-Z0-9._ -]"), "_")
+        val resolvedMime = resolveMimeType(sourceUri, mimeType, fallback = "audio/mpeg")
+        val trimmedTitle = title?.trim()?.takeIf { it.isNotEmpty() }
+        val cleanTitle = (trimmedTitle ?: "NYRO_Ringtone")
+            .replace(FILENAME_SANITIZE_REGEX, "_")
         val ext = when {
             resolvedMime.contains("mpeg") || resolvedMime.contains("mp3") -> "mp3"
             resolvedMime.contains("mp4") || resolvedMime.contains("m4a") || resolvedMime.contains("aac") -> "m4a"
@@ -364,7 +400,7 @@ class TrackActionsHandler(
             put(MediaStore.MediaColumns.DISPLAY_NAME, "$cleanTitle.$ext")
             put(MediaStore.MediaColumns.MIME_TYPE, resolvedMime)
             put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_RINGTONES)
-            put(MediaStore.Audio.Media.TITLE, title?.trim()?.takeIf { it.isNotEmpty() } ?: cleanTitle)
+            put(MediaStore.Audio.Media.TITLE, trimmedTitle ?: cleanTitle)
             put(MediaStore.Audio.Media.IS_RINGTONE, 1)
             put(MediaStore.Audio.Media.IS_PENDING, 1)
         }
@@ -382,7 +418,7 @@ class TrackActionsHandler(
             }
             resolver.update(targetUri, publishValues, null, null)
             return targetUri
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             try {
                 resolver.delete(targetUri, null, null)
             } catch (_: Exception) {
@@ -391,18 +427,26 @@ class TrackActionsHandler(
         }
     }
 
-    private fun deleteLegacyUriAsync(uri: Uri, result: MethodChannel.Result) {
-        workerExecutor.execute {
-            try {
-                val deletedRows = appContext.contentResolver.delete(uri, null, null)
-                val gone = deletedRows > 0 || !uriExists(uri)
-                mainHandler.post { result.success(if (gone) "deleted" else "failed") }
-            } catch (e: Exception) {
-                mainHandler.post {
-                    result.error("DELETE_ERROR", e.message ?: "Unable to delete file.", null)
-                }
+    private fun deleteLegacyUri(request: PendingDeleteRequest) {
+        try {
+            val gone = deleteUriNow(request.uri)
+            finishDelete(request) { request.result.success(if (gone) "deleted" else "failed") }
+        } catch (e: Exception) {
+            finishDelete(request) {
+                request.result.error("DELETE_ERROR", e.message ?: "Unable to delete file.", null)
             }
         }
+    }
+
+    private fun deleteUriNow(uri: Uri): Boolean {
+        val deletedRows = appContext.contentResolver.delete(uri, null, null)
+        return deletedRows > 0 || !uriExists(uri)
+    }
+
+    private fun resolveMimeType(uri: Uri, mimeType: String?, fallback: String): String {
+        return mimeType?.takeIf { it.isNotBlank() }
+            ?: appContext.contentResolver.getType(uri)
+            ?: fallback
     }
 
     private fun uriExists(uri: Uri): Boolean {
@@ -418,6 +462,23 @@ class TrackActionsHandler(
             } == true
         } catch (_: Exception) {
             false
+        }
+    }
+
+    private fun runBackground(task: () -> Unit) {
+        if (isDisposed() || workerExecutor.isShutdown) return
+        try {
+            workerExecutor.execute {
+                if (!isDisposed()) task()
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun postMain(task: () -> Unit) {
+        if (isDisposed()) return
+        mainHandler.post {
+            if (!isDisposed()) task()
         }
     }
 }

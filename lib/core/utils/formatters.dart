@@ -1,36 +1,4 @@
-/// Normalizes Flutter's [ReorderableListView] target index before moving an item.
-///
-/// When dragging an item downward (`oldIndex < newIndex`), Flutter reports
-/// `newIndex` before the removal at `oldIndex`, so we subtract 1.
-int normalizeReorderIndex(int oldIndex, int newIndex, int length) {
-  if (length <= 0) {
-    throw RangeError('Cannot reorder an empty list.');
-  }
-  if (oldIndex < 0 || oldIndex >= length) {
-    throw RangeError.index(oldIndex, List<int>.filled(length, 0), 'oldIndex');
-  }
-  if (newIndex < 0 || newIndex > length) {
-    throw RangeError.range(newIndex, 0, length, 'newIndex');
-  }
-  var target = newIndex;
-  if (oldIndex < target) {
-    target -= 1;
-  }
-  return target.clamp(0, length - 1);
-}
-
-/// Returns a new list with the item at [oldIndex] moved to Flutter's [newIndex].
-List<T> reorderList<T>(List<T> items, int oldIndex, int newIndex) {
-  if (items.isEmpty) return const [];
-  final targetIndex = normalizeReorderIndex(oldIndex, newIndex, items.length);
-  if (targetIndex == oldIndex) {
-    return List<T>.of(items);
-  }
-  final updated = List<T>.of(items);
-  final moved = updated.removeAt(oldIndex);
-  updated.insert(targetIndex, moved);
-  return updated;
-}
+export 'list_reorder.dart';
 
 String formatDuration(Duration? duration) {
   if (duration == null || duration.isNegative) {
@@ -65,9 +33,6 @@ String formatFileSize(int? bytes) {
 }
 
 String formatSpeed(double speed) {
-  if ((speed - speed.roundToDouble()).abs() < 0.001) {
-    return '${speed.toStringAsFixed(1)}x';
-  }
   final twoDecimals = speed.toStringAsFixed(2);
   if (twoDecimals.endsWith('0')) {
     return '${speed.toStringAsFixed(1)}x';
@@ -79,13 +44,8 @@ String formatTrackCount(int count) {
   return count == 1 ? '1 track' : '$count tracks';
 }
 
-String formatTimestampMs(int? timestampMs) {
-  if (timestampMs == null || timestampMs <= 0) return 'Never';
-  final dt = DateTime.fromMillisecondsSinceEpoch(timestampMs).toLocal();
-  final y = dt.year.toString().padLeft(4, '0');
-  final m = dt.month.toString().padLeft(2, '0');
-  final d = dt.day.toString().padLeft(2, '0');
-  final hh = dt.hour.toString().padLeft(2, '0');
-  final mm = dt.minute.toString().padLeft(2, '0');
-  return '$y-$m-$d $hh:$mm';
+String formatPlaylistSubtitle(int trackCount, int totalDurationMs) {
+  final base = formatTrackCount(trackCount);
+  if (totalDurationMs <= 0) return base;
+  return '$base · ${formatDurationMs(totalDurationMs)}';
 }

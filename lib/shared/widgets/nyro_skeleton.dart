@@ -2,8 +2,6 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/theme/nyro_tokens.dart';
 
-/// Restrained dark tonal skeleton loader for track lists (zero continuous
-/// ticker overhead, matching exact fixed row geometry so content never jumps).
 class TrackListSkeleton extends StatelessWidget {
   const TrackListSkeleton({super.key, this.itemCount = 8});
 
@@ -39,14 +37,12 @@ class TrackListSkeleton extends StatelessWidget {
             ),
             child: Row(
               children: [
-                Container(
-                  width: 48,
-                  height: 48,
-                  decoration: BoxDecoration(
-                    color: fill,
-                    borderRadius: BorderRadius.circular(tokens.radiusSm),
-                    border: Border.all(color: tokens.hairlineFaint),
-                  ),
+                _SkeletonBox(
+                  width: NyroLayout.trackArtworkSize,
+                  height: NyroLayout.trackArtworkSize,
+                  color: fill,
+                  radius: tokens.radiusSm,
+                  borderColor: tokens.hairlineFaint,
                 ),
                 const SizedBox(width: NyroSpacing.sm),
                 Expanded(
@@ -56,23 +52,10 @@ class TrackListSkeleton extends StatelessWidget {
                     children: [
                       FractionallySizedBox(
                         widthFactor: titleFactor,
-                        child: Container(
-                          height: 13,
-                          decoration: BoxDecoration(
-                            color: fill,
-                            borderRadius: BorderRadius.circular(NyroRadius.xs),
-                          ),
-                        ),
+                        child: _SkeletonBox(height: 13, color: fill),
                       ),
                       const SizedBox(height: 8),
-                      Container(
-                        width: 42,
-                        height: 10,
-                        decoration: BoxDecoration(
-                          color: subFill,
-                          borderRadius: BorderRadius.circular(NyroRadius.xs),
-                        ),
-                      ),
+                      _SkeletonBox(width: 42, height: 10, color: subFill),
                     ],
                   ),
                 ),
@@ -85,7 +68,6 @@ class TrackListSkeleton extends StatelessWidget {
   }
 }
 
-/// Restrained dark skeleton loader for Playlists screen.
 class PlaylistListSkeleton extends StatelessWidget {
   const PlaylistListSkeleton({super.key});
 
@@ -103,58 +85,72 @@ class PlaylistListSkeleton extends StatelessWidget {
           NyroLayout.listBottomClearance,
         ),
         children: [
-          Container(
+          _SkeletonBox(
             height: 108,
-            decoration: BoxDecoration(
-              color: tokens.deck,
-              borderRadius: BorderRadius.circular(tokens.radiusLg),
-              border: Border.all(color: tokens.hairline),
-            ),
+            color: tokens.deck,
+            radius: tokens.radiusLg,
+            borderColor: tokens.hairline,
           ),
           const SizedBox(height: NyroSpacing.md),
-          for (var i = 0; i < 4; i++) ...[
+          for (var i = 0; i < 4; i++)
             Padding(
               padding: const EdgeInsets.symmetric(vertical: NyroSpacing.xs),
               child: Row(
                 children: [
-                  Container(
+                  _SkeletonBox(
                     width: 56,
                     height: 56,
-                    decoration: BoxDecoration(
-                      color: tokens.deck,
-                      borderRadius: BorderRadius.circular(tokens.radiusSm),
-                    ),
+                    color: tokens.deck,
+                    radius: tokens.radiusSm,
                   ),
                   const SizedBox(width: NyroSpacing.sm),
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Container(
+                        _SkeletonBox(
                           width: i.isEven ? 160 : 124,
                           height: 14,
-                          decoration: BoxDecoration(
-                            color: tokens.deckElevated,
-                            borderRadius: BorderRadius.circular(NyroRadius.xs),
-                          ),
+                          color: tokens.deckElevated,
                         ),
                         const SizedBox(height: 8),
-                        Container(
-                          width: 84,
-                          height: 10,
-                          decoration: BoxDecoration(
-                            color: tokens.deck,
-                            borderRadius: BorderRadius.circular(NyroRadius.xs),
-                          ),
-                        ),
+                        _SkeletonBox(width: 84, height: 10, color: tokens.deck),
                       ],
                     ),
                   ),
                 ],
               ),
             ),
-          ],
         ],
+      ),
+    );
+  }
+}
+
+class _SkeletonBox extends StatelessWidget {
+  const _SkeletonBox({
+    this.width,
+    required this.height,
+    required this.color,
+    this.radius = NyroRadius.xs,
+    this.borderColor,
+  });
+
+  final double? width;
+  final double height;
+  final Color color;
+  final double radius;
+  final Color? borderColor;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: width,
+      height: height,
+      decoration: BoxDecoration(
+        color: color,
+        borderRadius: BorderRadius.circular(radius),
+        border: borderColor == null ? null : Border.all(color: borderColor!),
       ),
     );
   }

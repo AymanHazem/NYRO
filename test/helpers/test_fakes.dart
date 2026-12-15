@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:typed_data';
 
+import 'package:drift/drift.dart' show driftRuntimeOptions;
 import 'package:drift/native.dart';
 import 'package:nyro/core/constants/app_constants.dart';
 import 'package:nyro/core/database/app_database.dart';
@@ -12,6 +13,7 @@ import 'package:nyro/features/player/domain/playback_controller_contract.dart';
 import 'package:nyro/features/player/domain/playback_queue.dart';
 
 AppDatabase createTestDatabase() {
+  driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
   return AppDatabase(NativeDatabase.memory());
 }
 
@@ -82,8 +84,9 @@ class FakeMediaStoreClient implements MediaStoreClient {
     if (failOnPageCall != null && pageCallCount == failOnPageCall) {
       throw pageError ?? const MediaStoreFailure('Simulated mid-scan error');
     }
-    final all = (tracksByVolume[volumeName] ?? const [])
-      ..sort((a, b) => a.mediaStoreId.compareTo(b.mediaStoreId));
+    final all = List<MediaStoreTrackDto>.of(
+      tracksByVolume[volumeName] ?? const [],
+    )..sort((a, b) => a.mediaStoreId.compareTo(b.mediaStoreId));
     final matching = all.where((e) => e.mediaStoreId > afterId).toList();
     final hasMore = matching.length > limit;
     final page = hasMore ? matching.sublist(0, limit) : matching;
@@ -202,6 +205,7 @@ class FakePlaybackController implements PlaybackControllerContract {
       shuffle: shuffleOverride ?? _snapshot.isShuffled,
       repeatMode: _snapshot.repeatMode,
     );
+    emitPosition(Duration.zero);
     emitSnapshot(
       _snapshot.copyWith(
         queue: queue,
@@ -249,41 +253,33 @@ class FakePlaybackController implements PlaybackControllerContract {
     emitPosition(position);
   }
 
+  void _jumpToIndex(int index) {
+    final updatedQueue = _snapshot.queue.withCurrentIndex(index);
+    emitPosition(Duration.zero);
+    emitSnapshot(
+      _snapshot.copyWith(
+        queue: updatedQueue,
+        speed: AppConstants.defaultPlaybackSpeed,
+        duration: updatedQueue.currentTrack?.duration,
+      ),
+    );
+  }
+
   @override
   Future<void> skipToNext() async {
     final nextIdx = _snapshot.queue.nextIndex();
-    if (nextIdx != null) {
-      emitSnapshot(
-        _snapshot.copyWith(
-          queue: _snapshot.queue.withCurrentIndex(nextIdx),
-          speed: AppConstants.defaultPlaybackSpeed,
-        ),
-      );
-    }
+    if (nextIdx != null) _jumpToIndex(nextIdx);
   }
 
   @override
   Future<void> skipToPrevious() async {
     final prevIdx = _snapshot.queue.previousIndex();
-    if (prevIdx != null) {
-      final changed = prevIdx != _snapshot.queue.currentIndex;
-      emitSnapshot(
-        _snapshot.copyWith(
-          queue: _snapshot.queue.withCurrentIndex(prevIdx),
-          speed: changed ? AppConstants.defaultPlaybackSpeed : null,
-        ),
-      );
-    }
+    if (prevIdx != null) _jumpToIndex(prevIdx);
   }
 
   @override
   Future<void> skipToQueueIndex(int index) async {
-    emitSnapshot(
-      _snapshot.copyWith(
-        queue: _snapshot.queue.withCurrentIndex(index),
-        speed: AppConstants.defaultPlaybackSpeed,
-      ),
-    );
+    _jumpToIndex(index);
   }
 
   @override
@@ -314,8 +310,13 @@ class FakePlaybackController implements PlaybackControllerContract {
   Future<void> toggleShuffle() => setShuffle(!_snapshot.isShuffled);
 
   @override
-  Future<void> addToQueue(Track track) async {
-    emitSnapshot(_snapshot.copyWith(queue: _snapshot.queue.appendTrack(track)));
+  Future<void> addToQueue(Track track) => addTracksToQueue([track]);
+
+  @override
+  Future<void> addTracksToQueue(List<Track> tracks) async {
+    emitSnapshot(
+      _snapshot.copyWith(queue: _snapshot.queue.appendTracks(tracks)),
+    );
   }
 
   @override

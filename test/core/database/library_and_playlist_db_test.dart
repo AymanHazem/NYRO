@@ -10,6 +10,7 @@ import 'package:nyro/core/platform/media_store_channel.dart';
 import 'package:nyro/core/utils/formatters.dart';
 import 'package:nyro/features/library/data/library_repository.dart';
 import 'package:nyro/features/library/data/scan_coordinator.dart';
+import 'package:nyro/features/library/domain/library_sort_mode.dart';
 import 'package:nyro/features/player/data/playback_repository.dart';
 import 'package:nyro/features/player/domain/playback_context.dart';
 import 'package:nyro/features/playlists/data/playlist_repository.dart';
@@ -696,13 +697,13 @@ void main() {
         try {
           final db1 = AppDatabase(NativeDatabase(dbFile));
           final repo1 = LibraryRepository(db1.libraryDao);
-          expect(await repo1.getLibrarySortModeName(), isNull);
-          await repo1.setLibrarySortModeName('manual');
+          expect(await repo1.getLibrarySortMode(), isNull);
+          await repo1.setLibrarySortMode(LibrarySortMode.manual);
           await db1.close();
 
           final db2 = AppDatabase(NativeDatabase(dbFile));
           final repo2 = LibraryRepository(db2.libraryDao);
-          expect(await repo2.getLibrarySortModeName(), 'manual');
+          expect(await repo2.getLibrarySortMode(), LibrarySortMode.manual);
           await db2.close();
         } finally {
           await tempDir.delete(recursive: true);
@@ -733,5 +734,41 @@ void main() {
         expect(plItems.map((e) => e.position).toList(), [0, 1]);
       },
     );
+
+    test(
+      'search escapes literal SQL LIKE wildcards (%, _, backslash) accurately',
+      () async {
+        await libraryRepo.upsertScannedBatch([
+          _input(1, title: '100% Pure Energy'),
+          _input(2, title: '1000 Pure Energy'),
+          _input(3, title: 'under_score_mix'),
+          _input(4, title: 'underXscoreXmix'),
+        ]);
+
+        final pctMatches = await libraryRepo.watchSearchTracks('100%').first;
+        expect(pctMatches.map((t) => t.title).toList(), ['100% Pure Energy']);
+
+        final underscoreMatches = await libraryRepo
+            .watchSearchTracks('under_score')
+            .first;
+        expect(underscoreMatches.map((t) => t.title).toList(), [
+          'under_score_mix',
+        ]);
+      },
+    );
+
+    test('upsertScannedBatch deduplicates intra-batch collisions and hasAnyVisibleTrack reflects visibility', () async {
+      expect(await libraryRepo.hasAnyVisibleTrack(), isFalse);
+
+      final ids = await libraryRepo.upsertScannedBatch([
+        _input(7, title: 'Original'),
+        _input(7, title: 'Updated Same Batch'),
+      ]);
+
+      expect(ids, hasLength(1));
+      expect(await libraryRepo.hasAnyVisibleTrack(), isTrue);
+      final ordered = await libraryRepo.getOrderedTracks();
+      expect(ordered.map((t) => t.title).toList(), ['Updated Same Batch']);
+    });
   });
 }

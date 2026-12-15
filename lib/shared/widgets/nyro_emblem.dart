@@ -4,21 +4,52 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/theme/nyro_tokens.dart';
 
-/// Precision geometric vector interpretation of the NYRO emblem
-/// (open brushed ring, orbital node, and five acoustic bars).
+const double nyroOpenRingGapCenter = -math.pi * 0.24;
+
+/// Shared open-ring + accent-node painter used by [NyroEmblem] and [EmptyStateView].
+void paintNyroOpenRing({
+  required Canvas canvas,
+  required Offset center,
+  required double radius,
+  required double strokeWidth,
+  required double gapSweep,
+  required double nodeRadius,
+  required Color ringColor,
+  required Color nodeColor,
+}) {
+  final ringPaint = Paint()
+    ..color = ringColor
+    ..style = PaintingStyle.stroke
+    ..strokeWidth = strokeWidth
+    ..strokeCap = StrokeCap.round
+    ..isAntiAlias = true;
+
+  canvas.drawArc(
+    Rect.fromCircle(center: center, radius: radius),
+    nyroOpenRingGapCenter + gapSweep / 2,
+    math.pi * 2 - gapSweep,
+    false,
+    ringPaint,
+  );
+
+  final nodeOffset = Offset(
+    center.dx + radius * math.cos(nyroOpenRingGapCenter),
+    center.dy + radius * math.sin(nyroOpenRingGapCenter),
+  );
+  canvas.drawCircle(
+    nodeOffset,
+    nodeRadius,
+    Paint()
+      ..color = nodeColor
+      ..style = PaintingStyle.fill
+      ..isAntiAlias = true,
+  );
+}
+
 class NyroEmblem extends StatelessWidget {
-  const NyroEmblem({
-    super.key,
-    this.size = 24,
-    this.ringColor,
-    this.barColor,
-    this.nodeColor,
-  });
+  const NyroEmblem({super.key, this.size = 24});
 
   final double size;
-  final Color? ringColor;
-  final Color? barColor;
-  final Color? nodeColor;
 
   @override
   Widget build(BuildContext context) {
@@ -30,9 +61,9 @@ class NyroEmblem extends StatelessWidget {
         height: size,
         child: CustomPaint(
           painter: _NyroEmblemPainter(
-            ringColor: ringColor ?? tokens.inkPrimary.withValues(alpha: 0.85),
-            barColor: barColor ?? tokens.inkPrimary,
-            nodeColor: nodeColor ?? tokens.accent,
+            ringColor: tokens.inkPrimary.withValues(alpha: 0.85),
+            barColor: tokens.inkPrimary,
+            nodeColor: tokens.accent,
           ),
         ),
       ),
@@ -58,36 +89,17 @@ class _NyroEmblemPainter extends CustomPainter {
     final strokeW = (side * 0.085).clamp(1.4, 3.2);
     final radius = (side - strokeW) / 2;
 
-    // Open precision ring with gap at upper-right (~-42 deg).
-    final ringPaint = Paint()
-      ..color = ringColor
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = strokeW
-      ..strokeCap = StrokeCap.round
-      ..isAntiAlias = true;
-
-    const gapCenter = -math.pi * 0.24;
-    const gapSweep = math.pi * 0.26;
-    canvas.drawArc(
-      Rect.fromCircle(center: center, radius: radius),
-      gapCenter + gapSweep / 2,
-      math.pi * 2 - gapSweep,
-      false,
-      ringPaint,
+    paintNyroOpenRing(
+      canvas: canvas,
+      center: center,
+      radius: radius,
+      strokeWidth: strokeW,
+      gapSweep: math.pi * 0.26,
+      nodeRadius: strokeW * 0.92,
+      ringColor: ringColor,
+      nodeColor: nodeColor,
     );
 
-    // Orbital node sitting inside the ring break.
-    final nodeOffset = Offset(
-      center.dx + radius * math.cos(gapCenter),
-      center.dy + radius * math.sin(gapCenter),
-    );
-    final nodePaint = Paint()
-      ..color = nodeColor
-      ..style = PaintingStyle.fill
-      ..isAntiAlias = true;
-    canvas.drawCircle(nodeOffset, strokeW * 0.92, nodePaint);
-
-    // Five symmetric vertical acoustic bars.
     final barPaint = Paint()
       ..color = barColor
       ..style = PaintingStyle.fill
@@ -120,9 +132,7 @@ class _NyroEmblemPainter extends CustomPainter {
   }
 }
 
-/// State-driven three-bar acoustic indicator marking an actively playing track.
-/// Smoothly morphs bar heights when playback toggles between playing and paused
-/// with zero endless frame-burning animation loops.
+/// State-driven three-bar indicator for the active track (no continuous loop).
 class NyroAcousticBars extends StatelessWidget {
   const NyroAcousticBars({
     super.key,

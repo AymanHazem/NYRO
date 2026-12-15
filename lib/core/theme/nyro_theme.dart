@@ -36,8 +36,43 @@ abstract final class NyroTheme {
     fontFeatures: [FontFeature.tabularFigures()],
   );
 
+  /// Compact trailing icon button style shared by track rows and queue rows.
+  static final ButtonStyle compactIconButtonStyle = IconButton.styleFrom(
+    minimumSize: const Size(
+      NyroLayout.compactTouchTarget,
+      NyroLayout.minTouchTarget,
+    ),
+    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+    padding: EdgeInsets.zero,
+  );
+
   /// Cached ThemeData instance so widget rebuilds never reconstruct the theme.
   static final ThemeData darkTheme = buildDarkTheme();
+
+  static OutlineInputBorder _inputBorder(Color color, [double width = 1.0]) {
+    return OutlineInputBorder(
+      borderRadius: BorderRadius.circular(NyroRadius.md),
+      borderSide: BorderSide(color: color, width: width),
+    );
+  }
+
+  static TextStyle? _displayStyle(
+    TextStyle? base, {
+    required double fontSize,
+    required double height,
+    required FontWeight fontWeight,
+    required double letterSpacing,
+  }) {
+    return base?.copyWith(
+      fontFamily: displayFontFamily,
+      fontFamilyFallback: displayFallback,
+      fontSize: fontSize,
+      height: height,
+      fontWeight: fontWeight,
+      letterSpacing: letterSpacing,
+      color: NyroColors.textPrimary,
+    );
+  }
 
   static ThemeData buildDarkTheme() {
     const tokens = NyroDesignTokens.dark;
@@ -72,45 +107,35 @@ abstract final class NyroTheme {
     );
 
     final textTheme = baseTextTheme.copyWith(
-      displaySmall: baseTextTheme.displaySmall?.copyWith(
-        fontFamily: displayFontFamily,
-        fontFamilyFallback: displayFallback,
+      displaySmall: _displayStyle(
+        baseTextTheme.displaySmall,
         fontSize: 32,
         height: 1.18,
         fontWeight: FontWeight.w700,
         letterSpacing: -0.6,
-        color: NyroColors.textPrimary,
       ),
-      headlineLarge: baseTextTheme.headlineLarge?.copyWith(
-        fontFamily: displayFontFamily,
-        fontFamilyFallback: displayFallback,
+      headlineLarge: _displayStyle(
+        baseTextTheme.headlineLarge,
         fontSize: 28,
         height: 1.2,
         fontWeight: FontWeight.w700,
         letterSpacing: -0.5,
-        color: NyroColors.textPrimary,
       ),
-      headlineMedium: baseTextTheme.headlineMedium?.copyWith(
-        fontFamily: displayFontFamily,
-        fontFamilyFallback: displayFallback,
+      headlineMedium: _displayStyle(
+        baseTextTheme.headlineMedium,
         fontSize: 22,
         height: 1.25,
         fontWeight: FontWeight.w700,
         letterSpacing: -0.35,
-        color: NyroColors.textPrimary,
       ),
-      titleLarge: baseTextTheme.titleLarge?.copyWith(
-        fontFamily: displayFontFamily,
-        fontFamilyFallback: displayFallback,
+      titleLarge: _displayStyle(
+        baseTextTheme.titleLarge,
         fontSize: 20,
         height: 1.25,
         fontWeight: FontWeight.w600,
         letterSpacing: -0.25,
-        color: NyroColors.textPrimary,
       ),
       titleMedium: baseTextTheme.titleMedium?.copyWith(
-        fontFamily: bodyFontFamily,
-        fontFamilyFallback: bodyFallback,
         fontSize: 16,
         height: 1.32,
         fontWeight: FontWeight.w600,
@@ -118,56 +143,42 @@ abstract final class NyroTheme {
         color: NyroColors.textPrimary,
       ),
       titleSmall: baseTextTheme.titleSmall?.copyWith(
-        fontFamily: bodyFontFamily,
-        fontFamilyFallback: bodyFallback,
         fontSize: 14,
         height: 1.32,
         fontWeight: FontWeight.w600,
         color: NyroColors.textPrimary,
       ),
       bodyLarge: baseTextTheme.bodyLarge?.copyWith(
-        fontFamily: bodyFontFamily,
-        fontFamilyFallback: bodyFallback,
         fontSize: 15,
         height: 1.38,
         fontWeight: FontWeight.w500,
         color: NyroColors.textPrimary,
       ),
       bodyMedium: baseTextTheme.bodyMedium?.copyWith(
-        fontFamily: bodyFontFamily,
-        fontFamilyFallback: bodyFallback,
         fontSize: 14,
         height: 1.42,
         fontWeight: FontWeight.w400,
         color: NyroColors.textSecondary,
       ),
       bodySmall: baseTextTheme.bodySmall?.copyWith(
-        fontFamily: bodyFontFamily,
-        fontFamilyFallback: bodyFallback,
         fontSize: 12,
         height: 1.38,
         fontWeight: FontWeight.w400,
         color: NyroColors.textSecondary,
       ),
       labelLarge: baseTextTheme.labelLarge?.copyWith(
-        fontFamily: bodyFontFamily,
-        fontFamilyFallback: bodyFallback,
         fontSize: 14,
         height: 1.25,
         fontWeight: FontWeight.w600,
         color: NyroColors.textPrimary,
       ),
       labelMedium: baseTextTheme.labelMedium?.copyWith(
-        fontFamily: bodyFontFamily,
-        fontFamilyFallback: bodyFallback,
         fontSize: 12,
         height: 1.28,
         fontWeight: FontWeight.w500,
         color: NyroColors.textSecondary,
       ),
       labelSmall: baseTextTheme.labelSmall?.copyWith(
-        fontFamily: bodyFontFamily,
-        fontFamilyFallback: bodyFallback,
         fontSize: 11,
         height: 1.28,
         fontWeight: FontWeight.w500,
@@ -183,6 +194,8 @@ abstract final class NyroTheme {
       }
       return null;
     });
+
+    final defaultInputBorder = _inputBorder(NyroColors.borderSubtle);
 
     return ThemeData(
       useMaterial3: true,
@@ -257,26 +270,11 @@ abstract final class NyroTheme {
           horizontal: NyroSpacing.md,
           vertical: NyroSpacing.sm,
         ),
-        border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(NyroRadius.md),
-          borderSide: const BorderSide(color: NyroColors.borderSubtle),
-        ),
-        enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(NyroRadius.md),
-          borderSide: const BorderSide(color: NyroColors.borderSubtle),
-        ),
-        focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(NyroRadius.md),
-          borderSide: const BorderSide(color: NyroColors.accent, width: 1.5),
-        ),
-        errorBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(NyroRadius.md),
-          borderSide: const BorderSide(color: NyroColors.error),
-        ),
-        focusedErrorBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(NyroRadius.md),
-          borderSide: const BorderSide(color: NyroColors.error, width: 1.5),
-        ),
+        border: defaultInputBorder,
+        enabledBorder: defaultInputBorder,
+        focusedBorder: _inputBorder(NyroColors.accent, 1.5),
+        errorBorder: _inputBorder(NyroColors.error),
+        focusedErrorBorder: _inputBorder(NyroColors.error, 1.5),
       ),
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
@@ -314,7 +312,7 @@ abstract final class NyroTheme {
             borderRadius: BorderRadius.circular(NyroRadius.md),
           ),
           textStyle: textTheme.labelLarge,
-        ),
+        ).copyWith(side: focusBorderSide),
       ),
       iconButtonTheme: IconButtonThemeData(
         style: IconButton.styleFrom(

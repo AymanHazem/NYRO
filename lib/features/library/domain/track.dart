@@ -71,8 +71,6 @@ class Track {
   final int createdAtMs;
   final int updatedAtMs;
 
-  bool get isOutsideAutoDurationRange => isTooShort;
-
   bool get isTooShort =>
       durationMs != null && durationMs! < AppConstants.minAutoIncludeDurationMs;
 
@@ -80,12 +78,6 @@ class Track {
     final t = title?.trim();
     if (t != null && t.isNotEmpty) return t;
     return 'Untitled Track';
-  }
-
-  String get displayArtist {
-    final a = artist?.trim();
-    if (a != null && a.isNotEmpty) return a;
-    return 'Unknown Artist';
   }
 
   String get displayAlbum {
@@ -112,23 +104,45 @@ class Track {
       other is Track &&
           runtimeType == other.runtimeType &&
           id == other.id &&
+          volumeName == other.volumeName &&
+          mediaStoreId == other.mediaStoreId &&
           contentUri == other.contentUri &&
           title == other.title &&
           artist == other.artist &&
           album == other.album &&
           durationMs == other.durationMs &&
+          mimeType == other.mimeType &&
+          sizeBytes == other.sizeBytes &&
+          dateAddedSeconds == other.dateAddedSeconds &&
+          dateModifiedSeconds == other.dateModifiedSeconds &&
+          albumId == other.albumId &&
+          relativePath == other.relativePath &&
           isAvailable == other.isAvailable &&
+          userIncluded == other.userIncluded &&
+          userHidden == other.userHidden &&
+          hasCustomTitle == other.hasCustomTitle &&
           updatedAtMs == other.updatedAtMs;
 
   @override
   int get hashCode => Object.hash(
     id,
+    volumeName,
+    mediaStoreId,
     contentUri,
     title,
     artist,
     album,
     durationMs,
+    mimeType,
+    sizeBytes,
+    dateAddedSeconds,
+    dateModifiedSeconds,
+    albumId,
+    relativePath,
     isAvailable,
+    userIncluded,
+    userHidden,
+    hasCustomTitle,
     updatedAtMs,
   );
 }

@@ -16,9 +16,8 @@ class SettingsScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final tokens = context.nyro;
-    final permissionStatus =
-        ref.watch(permissionControllerProvider).value ??
-        AudioPermissionStatus.notDetermined;
+    final permissionAsync = ref.watch(permissionControllerProvider);
+    final permissionStatus = permissionAsync.value;
     final scanProgress =
         ref.watch(scanProgressProvider).value ?? const ScanProgressState();
     final libraryController = ref.read(libraryControllerProvider.notifier);
@@ -27,11 +26,16 @@ class SettingsScreen extends ConsumerWidget {
     );
 
     final permissionLabel = switch (permissionStatus) {
+      null => permissionAsync.isLoading ? 'Checking...' : 'Unavailable',
       AudioPermissionStatus.granted => 'Granted',
       AudioPermissionStatus.notDetermined => 'Not requested yet',
       AudioPermissionStatus.denied => 'Denied',
       AudioPermissionStatus.permanentlyDenied => 'Blocked in Android Settings',
     };
+
+    final isGranted = permissionStatus?.isGranted ?? false;
+    final isPermanentlyDenied =
+        permissionStatus == AudioPermissionStatus.permanentlyDenied;
 
     return Scaffold(
       backgroundColor: tokens.canvas,
@@ -51,27 +55,28 @@ class SettingsScreen extends ConsumerWidget {
           const _SectionHeader(title: 'Library and permissions'),
           _SettingsGroup(
             children: [
-              ListTile(
-                contentPadding: const EdgeInsetsDirectional.fromSTEB(
-                  NyroSpacing.md,
-                  NyroSpacing.xxs,
-                  NyroSpacing.sm,
-                  NyroSpacing.xxs,
-                ),
-                leading: _LeadingIconBadge(
-                  icon: permissionStatus.isGranted
+              _SettingsTile(
+                endPadding: NyroSpacing.sm,
+                leading: _LeadingIconBadge.icon(
+                  icon: isGranted
                       ? Icons.verified_user_outlined
                       : Icons.lock_outline_rounded,
-                  iconColor: permissionStatus.isGranted
+                  iconColor: isGranted
                       ? tokens.success
+                      : permissionStatus == null
+                      ? tokens.inkSecondary
                       : tokens.error,
-                  tintColor: permissionStatus.isGranted
+                  tintColor: isGranted
                       ? tokens.successTint
+                      : permissionStatus == null
+                      ? tokens.surfaceHighlight
                       : tokens.errorTint,
                 ),
-                title: const Text('Android audio permission'),
-                subtitle: Text(permissionLabel),
-                trailing: permissionStatus.isGranted
+                title: 'Android audio permission',
+                subtitle: permissionLabel,
+                trailing: permissionStatus == null
+                    ? null
+                    : isGranted
                     ? TextButton(
                         style: TextButton.styleFrom(
                           padding: const EdgeInsets.symmetric(
@@ -86,34 +91,21 @@ class SettingsScreen extends ConsumerWidget {
                         child: const Text('Manage'),
                       )
                     : FilledButton(
-                        onPressed:
-                            permissionStatus ==
-                                AudioPermissionStatus.permanentlyDenied
+                        onPressed: isPermanentlyDenied
                             ? permissionController.openSettings
                             : permissionController.requestPermission,
-                        child: Text(
-                          permissionStatus ==
-                                  AudioPermissionStatus.permanentlyDenied
-                              ? 'Settings'
-                              : 'Grant',
-                        ),
+                        child: Text(isPermanentlyDenied ? 'Settings' : 'Grant'),
                       ),
               ),
-              Divider(indent: 68, color: tokens.hairlineFaint),
-              ListTile(
-                contentPadding: const EdgeInsetsDirectional.fromSTEB(
-                  NyroSpacing.md,
-                  NyroSpacing.xxs,
-                  NyroSpacing.md,
-                  NyroSpacing.xxs,
-                ),
-                leading: _LeadingIconBadge(
+              _SettingsTile(
+                leading: _LeadingIconBadge.icon(
                   icon: Icons.filter_alt_outlined,
                   iconColor: tokens.accentSoft,
                   tintColor: tokens.accentTint,
                 ),
-                title: const Text('Filtered tracks'),
-                subtitle: const Text('Below 2 minutes or removed from library'),
+                title: 'Filtered tracks',
+                subtitle:
+                    'Below ${AppConstants.minAutoIncludeDurationMinutes} minutes or removed from library',
                 trailing: Icon(
                   Directionality.of(context) == TextDirection.rtl
                       ? Icons.chevron_left_rounded
@@ -122,32 +114,25 @@ class SettingsScreen extends ConsumerWidget {
                 ),
                 onTap: () => showFilteredTracksSheet(context),
               ),
-              Divider(indent: 68, color: tokens.hairlineFaint),
-              ListTile(
-                contentPadding: const EdgeInsetsDirectional.fromSTEB(
-                  NyroSpacing.md,
-                  NyroSpacing.xxs,
-                  NyroSpacing.md,
-                  NyroSpacing.xxs,
-                ),
-                leading: _LeadingIconBadge(
-                  icon: Icons.refresh_rounded,
-                  iconColor: tokens.inkPrimary,
-                  tintColor: tokens.surfaceHighlight,
-                  child: scanProgress.isScanning
-                      ? const SizedBox(
+              _SettingsTile(
+                leading: scanProgress.isScanning
+                    ? _LeadingIconBadge(
+                        tintColor: tokens.surfaceHighlight,
+                        child: const SizedBox(
                           width: 18,
                           height: 18,
                           child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : null,
-                ),
-                title: const Text('Rescan music'),
-                subtitle: Text(
-                  scanProgress.isScanning
-                      ? 'Scanning (${scanProgress.scannedCount} found)...'
-                      : 'Updates metadata and appends newly added audio files',
-                ),
+                        ),
+                      )
+                    : _LeadingIconBadge.icon(
+                        icon: Icons.refresh_rounded,
+                        iconColor: tokens.inkPrimary,
+                        tintColor: tokens.surfaceHighlight,
+                      ),
+                title: 'Rescan music',
+                subtitle: scanProgress.isScanning
+                    ? 'Scanning (${scanProgress.scannedCount} found)...'
+                    : 'Updates metadata and appends newly added audio files',
                 onTap: scanProgress.isScanning
                     ? null
                     : libraryController.triggerRescan,
@@ -158,59 +143,33 @@ class SettingsScreen extends ConsumerWidget {
           const _SectionHeader(title: 'About NYRO'),
           _SettingsGroup(
             children: [
-              ListTile(
-                contentPadding: const EdgeInsetsDirectional.fromSTEB(
-                  NyroSpacing.md,
-                  NyroSpacing.xs,
-                  NyroSpacing.md,
-                  NyroSpacing.xs,
-                ),
+              _SettingsTile(
+                verticalPadding: NyroSpacing.xs,
                 leading: _LeadingIconBadge(
-                  icon: Icons.headphones_rounded,
-                  iconColor: tokens.inkPrimary,
                   tintColor: tokens.accentTint,
                   child: const NyroEmblem(size: 20),
                 ),
-                title: const Text('NYRO'),
-                subtitle: const Text(
-                  'Version ${AppConstants.appVersion} · Offline personal Android music player',
-                ),
+                title: 'NYRO',
+                subtitle:
+                    'Version ${AppConstants.appVersion} · Offline personal Android music player',
               ),
-              Divider(indent: 68, color: tokens.hairlineFaint),
-              ListTile(
-                contentPadding: const EdgeInsetsDirectional.fromSTEB(
-                  NyroSpacing.md,
-                  NyroSpacing.xxs,
-                  NyroSpacing.md,
-                  NyroSpacing.xxs,
-                ),
-                leading: _LeadingIconBadge(
+              _SettingsTile(
+                leading: _LeadingIconBadge.icon(
                   icon: Icons.offline_pin_outlined,
                   iconColor: tokens.inkSecondary,
                   tintColor: tokens.surfaceHighlight,
                 ),
-                title: const Text('Local-only storage'),
-                subtitle: const Text(
-                  'No account, no internet requirement, and no modification of original audio files on your phone.',
-                ),
+                title: 'Local-only storage',
+                subtitle: 'No account, no internet requirement, and no modification of original audio files on your phone.',
               ),
-              Divider(indent: 68, color: tokens.hairlineFaint),
-              ListTile(
-                contentPadding: const EdgeInsetsDirectional.fromSTEB(
-                  NyroSpacing.md,
-                  NyroSpacing.xxs,
-                  NyroSpacing.md,
-                  NyroSpacing.xxs,
-                ),
-                leading: _LeadingIconBadge(
+              _SettingsTile(
+                leading: _LeadingIconBadge.icon(
                   icon: Icons.graphic_eq_rounded,
                   iconColor: tokens.inkSecondary,
                   tintColor: tokens.surfaceHighlight,
                 ),
-                title: const Text('Audio formats'),
-                subtitle: const Text(
-                  'Supports device-backed MP3, M4A/AAC, WAV, FLAC, OGG, and OPUS; AMR is best-effort based on Android codecs.',
-                ),
+                title: 'Audio formats',
+                subtitle: 'Supports device-backed MP3, M4A/AAC, WAV, FLAC, OGG, and OPUS; AMR is best-effort based on Android codecs.',
               ),
             ],
           ),
@@ -257,23 +216,71 @@ class _SettingsGroup extends StatelessWidget {
         side: BorderSide(color: tokens.hairline),
       ),
       clipBehavior: Clip.antiAlias,
-      child: Column(children: children),
+      child: Column(
+        children: [
+          for (var i = 0; i < children.length; i++) ...[
+            if (i > 0) Divider(indent: 68, color: tokens.hairlineFaint),
+            children[i],
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _SettingsTile extends StatelessWidget {
+  const _SettingsTile({
+    required this.leading,
+    required this.title,
+    required this.subtitle,
+    this.trailing,
+    this.onTap,
+    this.endPadding = NyroSpacing.md,
+    this.verticalPadding = NyroSpacing.xxs,
+  });
+
+  final Widget leading;
+  final String title;
+  final String subtitle;
+  final Widget? trailing;
+  final VoidCallback? onTap;
+  final double endPadding;
+  final double verticalPadding;
+
+  @override
+  Widget build(BuildContext context) {
+    return ListTile(
+      contentPadding: EdgeInsetsDirectional.fromSTEB(
+        NyroSpacing.md,
+        verticalPadding,
+        endPadding,
+        verticalPadding,
+      ),
+      leading: leading,
+      title: Text(title),
+      subtitle: Text(subtitle),
+      trailing: trailing,
+      onTap: onTap,
     );
   }
 }
 
 class _LeadingIconBadge extends StatelessWidget {
-  const _LeadingIconBadge({
-    required this.icon,
-    required this.iconColor,
-    required this.tintColor,
-    this.child,
-  });
+  const _LeadingIconBadge({required this.tintColor, required this.child});
 
-  final IconData icon;
-  final Color iconColor;
+  factory _LeadingIconBadge.icon({
+    required IconData icon,
+    required Color iconColor,
+    required Color tintColor,
+  }) {
+    return _LeadingIconBadge(
+      tintColor: tintColor,
+      child: Icon(icon, size: 19, color: iconColor),
+    );
+  }
+
   final Color tintColor;
-  final Widget? child;
+  final Widget child;
 
   @override
   Widget build(BuildContext context) {
@@ -284,7 +291,7 @@ class _LeadingIconBadge extends StatelessWidget {
         color: tintColor,
         borderRadius: BorderRadius.circular(NyroRadius.sm),
       ),
-      child: Center(child: child ?? Icon(icon, size: 19, color: iconColor)),
+      child: Center(child: child),
     );
   }
 }

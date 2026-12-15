@@ -9,7 +9,6 @@ import '../../../core/utils/formatters.dart';
 import '../../../core/utils/text_direction_utils.dart';
 import '../../../shared/widgets/nyro_motion.dart';
 import '../../../shared/widgets/track_tile.dart';
-import '../domain/playback_context.dart';
 
 Future<void> showQueueSheet(BuildContext context) {
   return showModalBottomSheet<void>(
@@ -60,16 +59,23 @@ class _QueueSheetBody extends ConsumerWidget {
       0,
       queue.length,
     );
+    final contextName = queue.context.displayLabel;
 
-    final contextName = switch (queue.context.type) {
-      PlaybackContextType.library => 'Library',
-      PlaybackContextType.playlist => queue.context.label ?? 'Playlist',
-      PlaybackContextType.search => 'Search Results',
-    };
+    // Assign stable per-occurrence keys so duplicate tracks in a queue remain
+    // distinct without tying keys to mutable queue indices during reorder.
+    final occurrenceCounts = <int, int>{};
+    final upNextKeys = <ValueKey<String>>[
+      for (var i = 0; i < upNextCount; i++)
+        () {
+          final id = queue.tracks[upNextStartIndex + i].id;
+          final occ = occurrenceCounts[id] = (occurrenceCounts[id] ?? 0) + 1;
+          return ValueKey('queue_${id}_$occ');
+        }(),
+    ];
 
     return SafeArea(
       child: SizedBox(
-        height: MediaQuery.of(context).size.height * 0.72,
+        height: MediaQuery.sizeOf(context).height * 0.72,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -167,33 +173,23 @@ class _QueueSheetBody extends ConsumerWidget {
                       itemCount: upNextCount,
                       onReorderItem: (oldLocal, newLocal) {
                         HapticFeedback.selectionClick();
-                        final flutterLocal = oldLocal < newLocal
-                            ? newLocal + 1
-                            : newLocal;
                         handler.reorderQueue(
                           upNextStartIndex + oldLocal,
-                          upNextStartIndex + flutterLocal,
+                          upNextStartIndex +
+                              toLegacyReorderIndex(oldLocal, newLocal),
                         );
                       },
                       itemBuilder: (context, localIndex) {
                         final queueIndex = upNextStartIndex + localIndex;
                         final track = queue.tracks[queueIndex];
                         return TrackTile(
-                          key: ValueKey('queue_${track.id}_$queueIndex'),
+                          key: upNextKeys[localIndex],
                           track: track,
-                          enableDirectReorder: true,
                           reorderIndex: localIndex,
                           onTap: () => handler.skipToQueueIndex(queueIndex),
                           trailing: IconButton(
                             tooltip: 'Remove from queue',
-                            style: IconButton.styleFrom(
-                              minimumSize: const Size(
-                                NyroLayout.compactTouchTarget,
-                                NyroLayout.minTouchTarget,
-                              ),
-                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                              padding: EdgeInsets.zero,
-                            ),
+                            style: NyroTheme.compactIconButtonStyle,
                             onPressed: () =>
                                 handler.removeFromQueue(queueIndex),
                             icon: Icon(

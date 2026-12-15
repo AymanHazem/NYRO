@@ -14,11 +14,6 @@ TextDirection resolveTextDirection(
   return fallback;
 }
 
-/// Wraps [text] in Unicode First Strong Isolate (FSI ... PDI) markers so
-/// mixed-direction metadata joined with separators (e.g. "Artist · Album")
-/// never scrambles punctuation or word order.
-String isolateBidi(String text) => '\u2068$text\u2069';
-
 bool _isStrongRtlRune(int r) {
   return (r >= 0x0590 && r <= 0x05FF) || // Hebrew
       (r >= 0x0600 && r <= 0x06FF) || // Arabic

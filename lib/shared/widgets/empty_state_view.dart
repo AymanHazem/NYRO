@@ -3,9 +3,8 @@ import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/theme/nyro_tokens.dart';
+import 'nyro_emblem.dart';
 
-/// Editorial NYRO empty/error/permission state anchored by an open precision
-/// acoustic ring rather than a generic rounded icon card.
 class EmptyStateView extends StatelessWidget {
   const EmptyStateView({
     super.key,
@@ -132,36 +131,15 @@ class _OpenRingMarkPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    final center = Offset(size.width / 2, size.height / 2);
-    final radius = (size.shortestSide - 2) / 2;
-
-    final ringPaint = Paint()
-      ..color = ringColor
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.4
-      ..strokeCap = StrokeCap.round
-      ..isAntiAlias = true;
-
-    const gapCenter = -math.pi * 0.24;
-    const gapSweep = math.pi * 0.28;
-    canvas.drawArc(
-      Rect.fromCircle(center: center, radius: radius),
-      gapCenter + gapSweep / 2,
-      math.pi * 2 - gapSweep,
-      false,
-      ringPaint,
-    );
-
-    final nodeCenter = Offset(
-      center.dx + radius * math.cos(gapCenter),
-      center.dy + radius * math.sin(gapCenter),
-    );
-    canvas.drawCircle(
-      nodeCenter,
-      3.0,
-      Paint()
-        ..color = nodeColor
-        ..isAntiAlias = true,
+    paintNyroOpenRing(
+      canvas: canvas,
+      center: Offset(size.width / 2, size.height / 2),
+      radius: (size.shortestSide - 2) / 2,
+      strokeWidth: 1.4,
+      gapSweep: math.pi * 0.28,
+      nodeRadius: 3.0,
+      ringColor: ringColor,
+      nodeColor: nodeColor,
     );
   }
 

@@ -4,26 +4,14 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../app/providers.dart';
 import '../../../core/platform/media_store_channel.dart';
-import '../../../core/utils/formatters.dart';
+import '../../../core/utils/list_reorder.dart';
 import '../../player/domain/playback_context.dart';
+import '../domain/library_sort_mode.dart';
 import '../domain/track.dart';
+import 'permission_controller.dart';
 
-enum LibrarySortMode {
-  manual('Manual order'),
-  title('Title (A-Z)'),
-  recentlyAdded('Recently added');
-
-  const LibrarySortMode(this.label);
-  final String label;
-
-  static LibrarySortMode? tryParse(String? raw) {
-    if (raw == null || raw.isEmpty) return null;
-    for (final mode in values) {
-      if (mode.name == raw) return mode;
-    }
-    return null;
-  }
-}
+export '../domain/library_sort_mode.dart';
+export 'permission_controller.dart';
 
 /// Optional preloaded library sort mode from app bootstrap so cold launches
 /// render the persisted sort order immediately on frame 1 without flicker.
@@ -31,101 +19,24 @@ final initialLibrarySortModeProvider = Provider<LibrarySortMode?>((ref) {
   return null;
 });
 
-class PermissionController extends AsyncNotifier<AudioPermissionStatus> {
-  bool _hasAutoScannedOnGrant = false;
-
-  @override
-  Future<AudioPermissionStatus> build() async {
-    final status = await ref
-        .read(mediaStoreClientProvider)
-        .getAudioPermissionStatus();
-    if (status.isGranted && !_hasAutoScannedOnGrant) {
-      _hasAutoScannedOnGrant = true;
-      unawaited(_scanIfNeededOnStartup());
-      unawaited(
-        ref
-            .read(mediaStoreClientProvider)
-            .requestNotificationPermission(onlyIfNotAskedBefore: true),
-      );
-    }
-    return status;
-  }
-
-  Future<void> _scanIfNeededOnStartup() async {
-    // Avoid expensive full scan on every launch if a recent scan already exists;
-    // still scan immediately on first launch or empty library.
-    final scanState = await ref.read(libraryRepositoryProvider).getScanState();
-    final existingTracks = await ref
-        .read(libraryRepositoryProvider)
-        .getOrderedTracks();
-    if (scanState?.lastSuccessfulScanAtMs == null || existingTracks.isEmpty) {
-      await ref.read(scanCoordinatorProvider).scanLibrary();
-    }
-  }
-
-  Future<AudioPermissionStatus> refreshStatus({
-    bool scanIfGranted = true,
-  }) async {
-    final previous = state.value;
-    final next = await ref
-        .read(mediaStoreClientProvider)
-        .getAudioPermissionStatus();
-    state = AsyncData(next);
-
-    if (next.isGranted && scanIfGranted) {
-      final becameGranted = previous != AudioPermissionStatus.granted;
-      if (becameGranted || !_hasAutoScannedOnGrant) {
-        _hasAutoScannedOnGrant = true;
-        unawaited(ref.read(scanCoordinatorProvider).scanLibrary());
-      }
-    }
-    return next;
-  }
-
-  Future<AudioPermissionStatus> requestPermission() async {
-    final next = await ref
-        .read(mediaStoreClientProvider)
-        .requestAudioPermission();
-    state = AsyncData(next);
-    if (next.isGranted) {
-      _hasAutoScannedOnGrant = true;
-      unawaited(ref.read(scanCoordinatorProvider).scanLibrary());
-    }
-    return next;
-  }
-
-  Future<bool> openSettings() {
-    return ref.read(mediaStoreClientProvider).openAppSettings();
-  }
-}
-
-final permissionControllerProvider =
-    AsyncNotifierProvider<PermissionController, AudioPermissionStatus>(
-      PermissionController.new,
-    );
-
 class LibraryUiState {
   const LibraryUiState({
     this.sortMode = LibrarySortMode.recentlyAdded,
-    this.isReorderMode = false,
     this.isMultiSelect = false,
     this.selectedTrackIds = const {},
   });
 
   final LibrarySortMode sortMode;
-  final bool isReorderMode;
   final bool isMultiSelect;
   final Set<int> selectedTrackIds;
 
   LibraryUiState copyWith({
     LibrarySortMode? sortMode,
-    bool? isReorderMode,
     bool? isMultiSelect,
     Set<int>? selectedTrackIds,
   }) {
     return LibraryUiState(
       sortMode: sortMode ?? this.sortMode,
-      isReorderMode: isReorderMode ?? this.isReorderMode,
       isMultiSelect: isMultiSelect ?? this.isMultiSelect,
       selectedTrackIds: selectedTrackIds ?? this.selectedTrackIds,
     );
@@ -146,10 +57,9 @@ class LibraryController extends Notifier<LibraryUiState> {
   }
 
   Future<void> _hydratePersistedSortMode() async {
-    final savedName = await ref
+    final savedMode = await ref
         .read(libraryRepositoryProvider)
-        .getLibrarySortModeName();
-    final savedMode = LibrarySortMode.tryParse(savedName);
+        .getLibrarySortMode();
     if (!ref.mounted || _userUpdatedSortMode || savedMode == null) return;
     if (state.sortMode != savedMode) {
       state = state.copyWith(sortMode: savedMode);
@@ -158,38 +68,12 @@ class LibraryController extends Notifier<LibraryUiState> {
 
   void setSortMode(LibrarySortMode mode) {
     _userUpdatedSortMode = true;
-    state = state.copyWith(
-      sortMode: mode,
-      isReorderMode: mode == LibrarySortMode.manual
-          ? state.isReorderMode
-          : false,
-    );
-    unawaited(
-      ref.read(libraryRepositoryProvider).setLibrarySortModeName(mode.name),
-    );
-  }
-
-  void toggleReorderMode() {
-    final next = !state.isReorderMode;
-    if (next) {
-      _userUpdatedSortMode = true;
-      unawaited(
-        ref
-            .read(libraryRepositoryProvider)
-            .setLibrarySortModeName(LibrarySortMode.manual.name),
-      );
-    }
-    state = state.copyWith(
-      sortMode: next ? LibrarySortMode.manual : state.sortMode,
-      isReorderMode: next,
-      isMultiSelect: false,
-      selectedTrackIds: const {},
-    );
+    state = state.copyWith(sortMode: mode);
+    unawaited(ref.read(libraryRepositoryProvider).setLibrarySortMode(mode));
   }
 
   void enterMultiSelect([int? initialTrackId]) {
     state = state.copyWith(
-      isReorderMode: false,
       isMultiSelect: true,
       selectedTrackIds: initialTrackId == null ? const {} : {initialTrackId},
     );
@@ -214,65 +98,55 @@ class LibraryController extends Notifier<LibraryUiState> {
     state = state.copyWith(isMultiSelect: false, selectedTrackIds: const {});
   }
 
+  Future<int> addSelectedToQueue(List<Track> visibleTracks) async {
+    final selectedIds = state.selectedTrackIds;
+    if (selectedIds.isEmpty) return 0;
+
+    final tracksToAdd = [
+      for (final track in visibleTracks)
+        if (selectedIds.contains(track.id) && track.isAvailable) track,
+    ];
+    exitMultiSelect();
+    if (tracksToAdd.isEmpty) return 0;
+
+    await ref.read(playbackHandlerProvider).addTracksToQueue(tracksToAdd);
+    return tracksToAdd.length;
+  }
+
   Future<void> triggerRescan() async {
     final status = await ref
         .read(permissionControllerProvider.notifier)
         .refreshStatus(scanIfGranted: false);
-    if (!status.isGranted) return;
+    if (!ref.mounted || !status.isGranted) return;
     await ref.read(scanCoordinatorProvider).scanLibrary();
-  }
-
-  /// Persists global manual order without touching any playlist order, and
-  /// reconciles the active queue if it plays from the library.
-  Future<void> reorderGlobalLibrary(int oldIndex, int newIndex) async {
-    _userUpdatedSortMode = true;
-    await ref
-        .read(libraryRepositoryProvider)
-        .reorderLibrary(oldIndex, newIndex);
-    await ref
-        .read(libraryRepositoryProvider)
-        .setLibrarySortModeName(LibrarySortMode.manual.name);
-    final updated = await ref
-        .read(libraryRepositoryProvider)
-        .getOrderedTracks();
-    await ref
-        .read(playbackHandlerProvider)
-        .reconcileActiveSource(
-          sourceType: PlaybackContextType.library,
-          updatedTracks: updated,
-        );
   }
 
   /// Reorders the currently visible library list (switching to manual order
   /// seamlessly if the user dragged while viewing another sort mode) and
-  /// persists manual order mode across restarts.
+  /// persists manual order mode across restarts without touching playlists.
   Future<void> reorderVisibleLibrary(
     List<Track> visibleTracks,
     int oldIndex,
     int newIndex,
   ) async {
-    if (state.sortMode == LibrarySortMode.manual) {
-      await reorderGlobalLibrary(oldIndex, newIndex);
-      return;
-    }
+    final wasManual = state.sortMode == LibrarySortMode.manual;
     _userUpdatedSortMode = true;
-    final reordered = reorderList(visibleTracks, oldIndex, newIndex);
-    await ref
-        .read(libraryRepositoryProvider)
-        .setAvailableLibraryOrder(reordered.map((t) => t.id).toList());
-    await ref
-        .read(libraryRepositoryProvider)
-        .setLibrarySortModeName(LibrarySortMode.manual.name);
-    state = state.copyWith(sortMode: LibrarySortMode.manual);
-    final updated = await ref
-        .read(libraryRepositoryProvider)
-        .getOrderedTracks();
-    await ref
-        .read(playbackHandlerProvider)
-        .reconcileActiveSource(
-          sourceType: PlaybackContextType.library,
-          updatedTracks: updated,
-        );
+    if (!wasManual) {
+      // Flip UI sort mode BEFORE persisting so Drift's update renders directly
+      // in manual order without a single-frame snap-back flicker.
+      state = state.copyWith(sortMode: LibrarySortMode.manual);
+    }
+
+    final repo = ref.read(libraryRepositoryProvider);
+    if (wasManual) {
+      await repo.reorderLibrary(oldIndex, newIndex);
+    } else {
+      final reordered = reorderList(visibleTracks, oldIndex, newIndex);
+      await repo.setAvailableLibraryOrder([for (final t in reordered) t.id]);
+    }
+    await repo.setLibrarySortMode(LibrarySortMode.manual);
+    if (!ref.mounted) return;
+    await _reconcileActiveLibraryQueue();
   }
 
   /// Manually includes or excludes a short (< 2 min) track in the library.
@@ -280,15 +154,8 @@ class LibraryController extends Notifier<LibraryUiState> {
     await ref
         .read(libraryRepositoryProvider)
         .setTrackUserIncluded(trackId, included);
-    final updated = await ref
-        .read(libraryRepositoryProvider)
-        .getOrderedTracks();
-    await ref
-        .read(playbackHandlerProvider)
-        .reconcileActiveSource(
-          sourceType: PlaybackContextType.library,
-          updatedTracks: updated,
-        );
+    if (!ref.mounted) return;
+    await _reconcileActiveLibraryQueue();
   }
 
   /// Renames a song's display title inside NYRO and updates any active queue
@@ -297,6 +164,7 @@ class LibraryController extends Notifier<LibraryUiState> {
     final updated = await ref
         .read(libraryRepositoryProvider)
         .renameTrack(track.id, newTitle);
+    if (!ref.mounted) return updated;
     if (updated != null) {
       await ref.read(playbackHandlerProvider).updateTrackMetadata(updated);
     }
@@ -307,9 +175,15 @@ class LibraryController extends Notifier<LibraryUiState> {
   /// leaving the audio file intact on device storage.
   Future<void> deleteTrackFromLibrary(Track track) async {
     await ref.read(libraryRepositoryProvider).deleteTrackFromLibrary(track.id);
+    if (!ref.mounted) return;
+    await _reconcileActiveLibraryQueue();
+  }
+
+  Future<void> _reconcileActiveLibraryQueue() async {
     final updated = await ref
         .read(libraryRepositoryProvider)
         .getOrderedTracks();
+    if (!ref.mounted) return;
     await ref
         .read(playbackHandlerProvider)
         .reconcileActiveSource(
@@ -324,10 +198,12 @@ class LibraryController extends Notifier<LibraryUiState> {
     final result = await ref
         .read(mediaStoreClientProvider)
         .deleteTrackFromDevice(contentUri: track.contentUri);
+    if (!ref.mounted) return result;
     if (result == DeviceDeleteResult.deleted) {
       await ref
           .read(libraryRepositoryProvider)
           .deleteTrackPermanently(track.id);
+      if (!ref.mounted) return result;
       await ref.read(playbackHandlerProvider).removeTrackById(track.id);
     }
     return result;
@@ -369,22 +245,7 @@ class LibraryController extends Notifier<LibraryUiState> {
   }
 
   List<Track> applySort(List<Track> manualOrderedTracks) {
-    return switch (state.sortMode) {
-      LibrarySortMode.manual => manualOrderedTracks,
-      LibrarySortMode.title =>
-        List<Track>.of(manualOrderedTracks)..sort(
-          (a, b) => a.displayTitle.toLowerCase().compareTo(
-            b.displayTitle.toLowerCase(),
-          ),
-        ),
-      LibrarySortMode.recentlyAdded =>
-        List<Track>.of(manualOrderedTracks)..sort((a, b) {
-          final bAdded = b.dateAddedSeconds ?? 0;
-          final aAdded = a.dateAddedSeconds ?? 0;
-          final cmp = bAdded.compareTo(aAdded);
-          return cmp != 0 ? cmp : b.id.compareTo(a.id);
-        }),
-    };
+    return sortLibraryTracks(manualOrderedTracks, state.sortMode);
   }
 }
 
@@ -392,26 +253,11 @@ final libraryControllerProvider =
     NotifierProvider<LibraryController, LibraryUiState>(LibraryController.new);
 
 /// Memoized sorted library list so playback/selection rebuilds never re-sort
-/// thousands of tracks on the UI thread.
+/// the library on every frame.
 final visibleLibraryTracksProvider = Provider<List<Track>>((ref) {
   final rawTracks = ref.watch(libraryTracksProvider).value ?? const <Track>[];
   final sortMode = ref.watch(
     libraryControllerProvider.select((s) => s.sortMode),
   );
-  return switch (sortMode) {
-    LibrarySortMode.manual => rawTracks,
-    LibrarySortMode.title =>
-      List<Track>.of(rawTracks)..sort(
-        (a, b) => a.displayTitle.toLowerCase().compareTo(
-          b.displayTitle.toLowerCase(),
-        ),
-      ),
-    LibrarySortMode.recentlyAdded =>
-      List<Track>.of(rawTracks)..sort((a, b) {
-        final bAdded = b.dateAddedSeconds ?? 0;
-        final aAdded = a.dateAddedSeconds ?? 0;
-        final cmp = bAdded.compareTo(aAdded);
-        return cmp != 0 ? cmp : b.id.compareTo(a.id);
-      }),
-  };
+  return sortLibraryTracks(rawTracks, sortMode);
 });

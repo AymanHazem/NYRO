@@ -77,7 +77,11 @@ class MainActivity : AudioServiceActivity() {
         permissions: Array<out String>,
         grantResults: IntArray,
     ) {
-        val handled = mediaStoreBridge?.onRequestPermissionsResult(requestCode, grantResults) == true
+        val handled = mediaStoreBridge?.onRequestPermissionsResult(
+            requestCode,
+            permissions,
+            grantResults,
+        ) == true
         if (!handled) {
             super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         }

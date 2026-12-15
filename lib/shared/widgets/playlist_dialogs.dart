@@ -1,11 +1,10 @@
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
 
-import '../../core/errors/app_failure.dart';
 import '../../core/theme/nyro_tokens.dart';
-import '../../core/utils/text_direction_utils.dart';
 import '../../features/playlists/domain/playlist.dart';
 import '../../features/playlists/presentation/playlist_controller.dart';
+import 'nyro_text_input_dialog.dart';
 
 Future<Playlist?> showCreatePlaylistDialog({
   required BuildContext context,
@@ -13,9 +12,13 @@ Future<Playlist?> showCreatePlaylistDialog({
 }) {
   return showDialog<Playlist>(
     context: context,
-    builder: (dialogContext) => _PlaylistNameDialog(
+    builder: (_) => NyroTextInputDialog<Playlist>(
       title: 'New playlist',
+      labelText: 'Playlist name',
+      hintText: 'Late night drive',
       confirmLabel: 'Create',
+      emptyErrorText: 'Enter a playlist name.',
+      genericErrorText: 'Could not save playlist. Try again.',
       onSubmit: (name) =>
           ref.read(playlistCommandsProvider).createPlaylist(name),
     ),
@@ -29,10 +32,14 @@ Future<bool?> showRenamePlaylistDialog({
 }) {
   return showDialog<bool>(
     context: context,
-    builder: (dialogContext) => _PlaylistNameDialog<bool>(
+    builder: (_) => NyroTextInputDialog<bool>(
       title: 'Rename playlist',
+      labelText: 'Playlist name',
+      hintText: 'Late night drive',
       confirmLabel: 'Save',
       initialValue: playlist.name,
+      emptyErrorText: 'Enter a playlist name.',
+      genericErrorText: 'Could not save playlist. Try again.',
       onSubmit: (name) async {
         await ref
             .read(playlistCommandsProvider)
@@ -79,106 +86,4 @@ Future<bool> showDeletePlaylistDialog({
     return true;
   }
   return false;
-}
-
-class _PlaylistNameDialog<T> extends StatefulWidget {
-  const _PlaylistNameDialog({
-    required this.title,
-    required this.confirmLabel,
-    required this.onSubmit,
-    this.initialValue = '',
-  });
-
-  final String title;
-  final String confirmLabel;
-  final String initialValue;
-  final Future<T> Function(String trimmedName) onSubmit;
-
-  @override
-  State<_PlaylistNameDialog<T>> createState() => _PlaylistNameDialogState<T>();
-}
-
-class _PlaylistNameDialogState<T> extends State<_PlaylistNameDialog<T>> {
-  late final TextEditingController _controller;
-  String? _errorText;
-  bool _submitting = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _controller = TextEditingController(text: widget.initialValue);
-  }
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  Future<void> _submit() async {
-    final trimmed = _controller.text.trim();
-    if (trimmed.isEmpty) {
-      setState(() => _errorText = 'Enter a playlist name.');
-      return;
-    }
-
-    setState(() {
-      _errorText = null;
-      _submitting = true;
-    });
-
-    try {
-      final result = await widget.onSubmit(trimmed);
-      if (mounted) {
-        Navigator.pop(context, result);
-      }
-    } on ValidationFailure catch (e) {
-      if (mounted) {
-        setState(() {
-          _errorText = e.message;
-          _submitting = false;
-        });
-      }
-    } catch (_) {
-      if (mounted) {
-        setState(() {
-          _errorText = 'Could not save playlist. Try again.';
-          _submitting = false;
-        });
-      }
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return AlertDialog(
-      title: Text(widget.title),
-      content: TextField(
-        controller: _controller,
-        autofocus: true,
-        textDirection: resolveTextDirection(
-          _controller.text,
-          fallback: Directionality.of(context),
-        ),
-        textInputAction: TextInputAction.done,
-        onChanged: (_) => setState(() {}),
-        onSubmitted: (_) => _submit(),
-        decoration: InputDecoration(
-          labelText: 'Playlist name',
-          hintText: 'Late night drive',
-          errorText: _errorText,
-        ),
-      ),
-      actions: [
-        TextButton(
-          onPressed: _submitting ? null : () => Navigator.pop(context),
-          child: const Text('Cancel'),
-        ),
-        FilledButton(
-          onPressed: _submitting ? null : _submit,
-          child: Text(widget.confirmLabel),
-        ),
-      ],
-    );
-  }
 }

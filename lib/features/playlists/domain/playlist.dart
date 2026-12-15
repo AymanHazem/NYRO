@@ -23,6 +23,19 @@ class Playlist {
   final String name;
   final int createdAtMs;
   final int updatedAtMs;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is Playlist &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          name == other.name &&
+          createdAtMs == other.createdAtMs &&
+          updatedAtMs == other.updatedAtMs;
+
+  @override
+  int get hashCode => Object.hash(id, name, createdAtMs, updatedAtMs);
 }
 
 class PlaylistSummary {
@@ -49,6 +62,26 @@ class PlaylistSummary {
   final int totalDurationMs;
   final String? coverContentUri;
   final int? coverAlbumId;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PlaylistSummary &&
+          runtimeType == other.runtimeType &&
+          playlist == other.playlist &&
+          trackCount == other.trackCount &&
+          totalDurationMs == other.totalDurationMs &&
+          coverContentUri == other.coverContentUri &&
+          coverAlbumId == other.coverAlbumId;
+
+  @override
+  int get hashCode => Object.hash(
+    playlist,
+    trackCount,
+    totalDurationMs,
+    coverContentUri,
+    coverAlbumId,
+  );
 }
 
 class PlaylistTrackItem {
@@ -69,4 +102,16 @@ class PlaylistTrackItem {
   final Track track;
   final int position;
   final int addedAtMs;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PlaylistTrackItem &&
+          runtimeType == other.runtimeType &&
+          track == other.track &&
+          position == other.position &&
+          addedAtMs == other.addedAtMs;
+
+  @override
+  int get hashCode => Object.hash(track, position, addedAtMs);
 }

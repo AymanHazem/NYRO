@@ -12,15 +12,9 @@ class PlaybackStateDao extends DatabaseAccessor<AppDatabase>
   PlaybackStateDao(super.db);
 
   Future<PlaybackStateRow?> loadState() {
-    return (select(
-      playbackStates,
-    )..where((s) => s.id.equals(1))).getSingleOrNull();
-  }
-
-  Stream<PlaybackStateRow?> watchState() {
-    return (select(
-      playbackStates,
-    )..where((s) => s.id.equals(1))).watchSingleOrNull();
+    return (select(playbackStates)
+          ..where((s) => s.id.equals(AppConstants.singletonRowId)))
+        .getSingleOrNull();
   }
 
   Future<void> saveState({
@@ -39,7 +33,7 @@ class PlaybackStateDao extends DatabaseAccessor<AppDatabase>
 
     await into(playbackStates).insertOnConflictUpdate(
       PlaybackStatesCompanion.insert(
-        id: const Value(1),
+        id: const Value(AppConstants.singletonRowId),
         currentTrackId: Value(currentTrackId),
         contextType: Value(contextType),
         contextId: Value(contextId),

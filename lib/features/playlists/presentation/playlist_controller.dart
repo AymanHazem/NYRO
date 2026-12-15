@@ -64,27 +64,16 @@ class PlaylistCommands {
     return added;
   }
 
-  /// Adds track to Favorites without removing if already present.
-  Future<bool> addFavorite(int trackId) async {
-    final added = await _ref
-        .read(playlistRepositoryProvider)
-        .addFavoriteTrack(trackId);
-    if (added) {
-      await _reconcileActivePlaylistQueue(AppConstants.favoritesPlaylistId);
-    }
-    return added;
-  }
-
   Future<void> playFromPlaylist({
     required Playlist playlist,
     required List<PlaylistTrackItem> items,
     required int startTrackId,
     bool? shuffleOverride,
   }) {
-    final playable = items
-        .map((e) => e.track)
-        .where((t) => t.isAvailable)
-        .toList();
+    final playable = [
+      for (final item in items)
+        if (item.track.isAvailable) item.track,
+    ];
     return _ref
         .read(playbackHandlerProvider)
         .playFromSource(

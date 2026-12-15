@@ -1,6 +1,6 @@
 import 'dart:math';
 
-import '../../../core/utils/formatters.dart';
+import '../../../core/utils/list_reorder.dart';
 import '../../library/domain/track.dart';
 import 'playback_context.dart';
 
@@ -40,16 +40,15 @@ class PlaybackQueue {
     PlaybackRepeatMode repeatMode = PlaybackRepeatMode.off,
     Random? random,
   }) {
-    final playable = sourceTracks.where((t) => t.isAvailable).toList();
+    final playable = [
+      for (final t in sourceTracks)
+        if (t.isAvailable) t,
+    ];
     if (playable.isEmpty) {
       return PlaybackQueue.empty(isShuffled: shuffle, repeatMode: repeatMode);
     }
 
-    var startIdx = playable.indexWhere((t) => t.id == startTrackId);
-    if (startIdx < 0) {
-      startIdx = 0;
-    }
-
+    final startIdx = _indexOfTrackOr(playable, startTrackId);
     final original = List<Track>.unmodifiable(playable);
     if (!shuffle || playable.length <= 1) {
       return PlaybackQueue(
@@ -62,16 +61,8 @@ class PlaybackQueue {
       );
     }
 
-    final current = playable[startIdx];
-    final rest = [
-      for (var i = 0; i < playable.length; i++)
-        if (i != startIdx) playable[i],
-    ];
-    rest.shuffle(random ?? Random());
-    final shuffled = List<Track>.unmodifiable([current, ...rest]);
-
     return PlaybackQueue(
-      tracks: shuffled,
+      tracks: _shuffleKeepingIndex(playable, startIdx, random),
       originalTracks: original,
       currentIndex: 0,
       context: context,
@@ -98,17 +89,8 @@ class PlaybackQueue {
     return tracks[currentIndex];
   }
 
-  bool get hasNext {
-    if (tracks.isEmpty) return false;
-    if (repeatMode == PlaybackRepeatMode.all) return true;
-    return currentIndex + 1 < tracks.length;
-  }
-
-  bool get hasPrevious {
-    if (tracks.isEmpty) return false;
-    if (repeatMode == PlaybackRepeatMode.all) return true;
-    return currentIndex > 0;
-  }
+  bool get hasNext => nextIndex() != null;
+  bool get hasPrevious => previousIndex() != null;
 
   /// Resolves the next queue index for manual next navigation.
   ///
@@ -145,26 +127,11 @@ class PlaybackQueue {
 
   PlaybackQueue withCurrentIndex(int index) {
     if (tracks.isEmpty) return this;
-    final clamped = index.clamp(0, tracks.length - 1);
-    return PlaybackQueue(
-      tracks: tracks,
-      originalTracks: originalTracks,
-      currentIndex: clamped,
-      context: context,
-      isShuffled: isShuffled,
-      repeatMode: repeatMode,
-    );
+    return _copyWith(currentIndex: index.clamp(0, tracks.length - 1));
   }
 
   PlaybackQueue withRepeatMode(PlaybackRepeatMode mode) {
-    return PlaybackQueue(
-      tracks: tracks,
-      originalTracks: originalTracks,
-      currentIndex: currentIndex,
-      context: context,
-      isShuffled: isShuffled,
-      repeatMode: mode,
-    );
+    return _copyWith(repeatMode: mode);
   }
 
   /// Toggles shuffle without ever modifying persisted database order.
@@ -174,62 +141,39 @@ class PlaybackQueue {
   PlaybackQueue withShuffle(bool enabled, {Random? random}) {
     if (enabled == isShuffled) return this;
     if (tracks.isEmpty) {
-      return PlaybackQueue(
-        tracks: tracks,
-        originalTracks: originalTracks,
-        currentIndex: currentIndex,
-        context: context,
-        isShuffled: enabled,
-        repeatMode: repeatMode,
-      );
+      return _copyWith(isShuffled: enabled);
     }
 
     final current = currentTrack;
     if (enabled) {
       if (current == null || tracks.length <= 1) {
-        return PlaybackQueue(
-          tracks: tracks,
-          originalTracks: originalTracks,
-          currentIndex: currentIndex,
-          context: context,
-          isShuffled: true,
-          repeatMode: repeatMode,
-        );
+        return _copyWith(isShuffled: true);
       }
-      final rest = [
-        for (var i = 0; i < tracks.length; i++)
-          if (i != currentIndex) tracks[i],
-      ];
-      rest.shuffle(random ?? Random());
-      return PlaybackQueue(
-        tracks: List<Track>.unmodifiable([current, ...rest]),
-        originalTracks: originalTracks,
+      return _copyWith(
+        tracks: _shuffleKeepingIndex(tracks, currentIndex, random),
         currentIndex: 0,
-        context: context,
         isShuffled: true,
-        repeatMode: repeatMode,
-      );
-    } else {
-      final restored = originalTracks.isNotEmpty ? originalTracks : tracks;
-      var targetIdx = current == null
-          ? 0
-          : restored.indexWhere((t) => t.id == current.id);
-      if (targetIdx < 0) targetIdx = 0;
-      return PlaybackQueue(
-        tracks: List<Track>.unmodifiable(restored),
-        originalTracks: List<Track>.unmodifiable(restored),
-        currentIndex: targetIdx,
-        context: context,
-        isShuffled: false,
-        repeatMode: repeatMode,
       );
     }
+
+    final restored = List<Track>.unmodifiable(
+      originalTracks.isNotEmpty ? originalTracks : tracks,
+    );
+    return _copyWith(
+      tracks: restored,
+      originalTracks: restored,
+      currentIndex: _indexOfTrackOr(restored, current?.id),
+      isShuffled: false,
+    );
   }
 
-  /// Reconciles the queue when its active non-shuffled source list is reordered
-  /// or edited, keeping the currently playing track stable.
+  /// Reconciles the queue when its active source list is reordered or edited,
+  /// keeping the currently playing track stable.
   PlaybackQueue reconcileWithSourceOrder(List<Track> updatedSourceTracks) {
-    final playable = updatedSourceTracks.where((t) => t.isAvailable).toList();
+    final playable = [
+      for (final t in updatedSourceTracks)
+        if (t.isAvailable) t,
+    ];
     if (playable.isEmpty) {
       return PlaybackQueue.empty(
         isShuffled: isShuffled,
@@ -240,49 +184,38 @@ class PlaybackQueue {
     final updatedOriginal = List<Track>.unmodifiable(playable);
     final current = currentTrack;
     if (isShuffled) {
-      // Keep shuffled active order for tracks that remain available, refresh metadata.
       final byId = {for (final t in playable) t.id: t};
       final nextTracks = <Track>[
         for (final t in tracks)
           if (byId.containsKey(t.id)) byId[t.id]!,
       ];
-      final existingIds = nextTracks.map((t) => t.id).toSet();
+      final existingIds = {for (final t in nextTracks) t.id};
       for (final t in playable) {
         if (!existingIds.contains(t.id)) {
           nextTracks.add(t);
         }
       }
-      var nextIndex = current == null
-          ? 0
-          : nextTracks.indexWhere((t) => t.id == current.id);
-      if (nextIndex < 0) nextIndex = 0;
-      return PlaybackQueue(
+      return _copyWith(
         tracks: List<Track>.unmodifiable(nextTracks),
         originalTracks: updatedOriginal,
-        currentIndex: nextIndex,
-        context: context,
-        isShuffled: true,
-        repeatMode: repeatMode,
+        currentIndex: _indexOfTrackOr(nextTracks, current?.id),
       );
     }
 
-    var nextIndex = current == null
-        ? 0
-        : playable.indexWhere((t) => t.id == current.id);
-    if (nextIndex < 0) {
-      nextIndex = currentIndex.clamp(0, playable.length - 1);
-    }
-    return PlaybackQueue(
+    final nextIndex = _indexOfTrackOr(
+      playable,
+      current?.id,
+      fallback: currentIndex.clamp(0, playable.length - 1),
+    );
+    return _copyWith(
       tracks: updatedOriginal,
       originalTracks: updatedOriginal,
       currentIndex: nextIndex,
-      context: context,
-      isShuffled: false,
-      repeatMode: repeatMode,
     );
   }
 
-  /// Session-only queue reorder using Flutter's [ReorderableListView] index rule.
+  /// Session-only queue reorder using Flutter's legacy [ReorderableListView]
+  /// index rule.
   PlaybackQueue moveItem(int oldIndex, int newIndex) {
     if (tracks.isEmpty) return this;
     final targetIndex = normalizeReorderIndex(
@@ -305,15 +238,11 @@ class PlaybackQueue {
       nextCurrent = currentIndex + 1;
     }
 
-    return PlaybackQueue(
-      tracks: List<Track>.unmodifiable(updated),
-      originalTracks: isShuffled
-          ? originalTracks
-          : List<Track>.unmodifiable(updated),
+    final immutable = List<Track>.unmodifiable(updated);
+    return _copyWith(
+      tracks: immutable,
+      originalTracks: isShuffled ? originalTracks : immutable,
       currentIndex: nextCurrent,
-      context: context,
-      isShuffled: isShuffled,
-      repeatMode: repeatMode,
     );
   }
 
@@ -333,56 +262,47 @@ class PlaybackQueue {
     } else if (index == currentIndex) {
       nextCurrent = currentIndex.clamp(0, updated.length - 1);
     }
-    return PlaybackQueue(
-      tracks: List<Track>.unmodifiable(updated),
-      originalTracks: isShuffled
-          ? originalTracks
-          : List<Track>.unmodifiable(updated),
+    final immutable = List<Track>.unmodifiable(updated);
+    return _copyWith(
+      tracks: immutable,
+      originalTracks: isShuffled ? originalTracks : immutable,
       currentIndex: nextCurrent,
-      context: context,
-      isShuffled: isShuffled,
-      repeatMode: repeatMode,
     );
   }
 
   /// Updates metadata for any occurrences of [updatedTrack] in the active and
   /// original queues without changing playback order or index.
   PlaybackQueue updateTrackMetadata(Track updatedTrack) {
-    final hasInTracks = tracks.any((t) => t.id == updatedTrack.id);
-    final hasInOriginal = originalTracks.any((t) => t.id == updatedTrack.id);
-    if (!hasInTracks && !hasInOriginal) return this;
-
-    return PlaybackQueue(
-      tracks: List<Track>.unmodifiable([
-        for (final t in tracks) t.id == updatedTrack.id ? updatedTrack : t,
-      ]),
-      originalTracks: List<Track>.unmodifiable([
-        for (final t in originalTracks)
-          t.id == updatedTrack.id ? updatedTrack : t,
-      ]),
-      currentIndex: currentIndex,
-      context: context,
-      isShuffled: isShuffled,
-      repeatMode: repeatMode,
-    );
+    final nextTracks = _replaceTrack(tracks, updatedTrack);
+    final nextOriginal = _replaceTrack(originalTracks, updatedTrack);
+    if (identical(nextTracks, tracks) &&
+        identical(nextOriginal, originalTracks)) {
+      return this;
+    }
+    return _copyWith(tracks: nextTracks, originalTracks: nextOriginal);
   }
 
   /// Removes all occurrences of [trackId] from active and original queues,
   /// preserving [currentIndex] cleanly.
   PlaybackQueue removeTrackById(int trackId) {
-    final hasInTracks = tracks.any((t) => t.id == trackId);
-    final hasInOriginal = originalTracks.any((t) => t.id == trackId);
-    if (!hasInTracks && !hasInOriginal) return this;
-
     final updated = <Track>[];
     var removedBeforeCurrent = 0;
+    var removedFromTracks = false;
     for (var i = 0; i < tracks.length; i++) {
       if (tracks[i].id == trackId) {
+        removedFromTracks = true;
         if (i < currentIndex) removedBeforeCurrent++;
       } else {
         updated.add(tracks[i]);
       }
     }
+
+    final updatedOriginal = [
+      for (final t in originalTracks)
+        if (t.id != trackId) t,
+    ];
+    final removedFromOriginal = updatedOriginal.length != originalTracks.length;
+    if (!removedFromTracks && !removedFromOriginal) return this;
 
     if (updated.isEmpty) {
       return PlaybackQueue.empty(
@@ -391,48 +311,99 @@ class PlaybackQueue {
       );
     }
 
-    final updatedOriginal = [
-      for (final t in originalTracks)
-        if (t.id != trackId) t,
-    ];
     final nextCurrent = (currentIndex - removedBeforeCurrent).clamp(
       0,
       updated.length - 1,
     );
-    return PlaybackQueue(
+    return _copyWith(
       tracks: List<Track>.unmodifiable(updated),
       originalTracks: List<Track>.unmodifiable(
         updatedOriginal.isEmpty ? updated : updatedOriginal,
       ),
       currentIndex: nextCurrent,
-      context: context,
-      isShuffled: isShuffled,
-      repeatMode: repeatMode,
     );
   }
 
   /// Appends [track] to the end of the active queue.
-  PlaybackQueue appendTrack(Track track) {
-    if (!track.isAvailable) return this;
+  PlaybackQueue appendTrack(Track track) => appendTracks([track]);
+
+  /// Appends all available tracks in [incoming] to the end of the active queue.
+  PlaybackQueue appendTracks(List<Track> incoming) {
+    final playable = [
+      for (final t in incoming)
+        if (t.isAvailable) t,
+    ];
+    if (playable.isEmpty) return this;
     if (tracks.isEmpty) {
-      return PlaybackQueue(
-        tracks: List<Track>.unmodifiable([track]),
-        originalTracks: List<Track>.unmodifiable([track]),
+      final immutable = List<Track>.unmodifiable(playable);
+      return _copyWith(
+        tracks: immutable,
+        originalTracks: immutable,
         currentIndex: 0,
-        context: context,
-        isShuffled: isShuffled,
-        repeatMode: repeatMode,
       );
     }
-    final updated = List<Track>.of(tracks)..add(track);
-    final updatedOriginal = List<Track>.of(originalTracks)..add(track);
-    return PlaybackQueue(
-      tracks: List<Track>.unmodifiable(updated),
-      originalTracks: List<Track>.unmodifiable(updatedOriginal),
-      currentIndex: currentIndex,
-      context: context,
-      isShuffled: isShuffled,
-      repeatMode: repeatMode,
+    return _copyWith(
+      tracks: List<Track>.unmodifiable([...tracks, ...playable]),
+      originalTracks: List<Track>.unmodifiable([
+        ...originalTracks,
+        ...playable,
+      ]),
     );
+  }
+
+  PlaybackQueue _copyWith({
+    List<Track>? tracks,
+    List<Track>? originalTracks,
+    int? currentIndex,
+    PlaybackContext? context,
+    bool? isShuffled,
+    PlaybackRepeatMode? repeatMode,
+  }) {
+    return PlaybackQueue(
+      tracks: tracks ?? this.tracks,
+      originalTracks: originalTracks ?? this.originalTracks,
+      currentIndex: currentIndex ?? this.currentIndex,
+      context: context ?? this.context,
+      isShuffled: isShuffled ?? this.isShuffled,
+      repeatMode: repeatMode ?? this.repeatMode,
+    );
+  }
+
+  static List<Track> _shuffleKeepingIndex(
+    List<Track> items,
+    int keepIndex,
+    Random? random,
+  ) {
+    final current = items[keepIndex];
+    final rest = [
+      for (var i = 0; i < items.length; i++)
+        if (i != keepIndex) items[i],
+    ]..shuffle(random ?? Random());
+    return List<Track>.unmodifiable([current, ...rest]);
+  }
+
+  static int _indexOfTrackOr(
+    List<Track> list,
+    int? trackId, {
+    int fallback = 0,
+  }) {
+    if (trackId == null) return fallback;
+    final idx = list.indexWhere((t) => t.id == trackId);
+    return idx >= 0 ? idx : fallback;
+  }
+
+  static List<Track> _replaceTrack(List<Track> list, Track updated) {
+    var changed = false;
+    final next = <Track>[
+      for (final t in list)
+        if (t.id == updated.id)
+          () {
+            changed = true;
+            return updated;
+          }()
+        else
+          t,
+    ];
+    return changed ? List<Track>.unmodifiable(next) : list;
   }
 }

@@ -1,17 +1,12 @@
+import '../../../core/constants/app_constants.dart';
 import '../../library/domain/track.dart';
 import 'playback_context.dart';
 import 'playback_queue.dart';
 
 class PlaybackError {
-  const PlaybackError({
-    required this.message,
-    this.trackId,
-    this.isMissingSource = false,
-  });
+  const PlaybackError({required this.message});
 
   final String message;
-  final int? trackId;
-  final bool isMissingSource;
 }
 
 class NyroPlaybackSnapshot {
@@ -19,7 +14,7 @@ class NyroPlaybackSnapshot {
     required this.queue,
     this.isPlaying = false,
     this.isBuffering = false,
-    this.speed = 1.0,
+    this.speed = AppConstants.defaultPlaybackSpeed,
     this.duration,
     this.error,
   });
@@ -93,6 +88,7 @@ abstract class PlaybackControllerContract {
   Future<void> setShuffle(bool enabled);
   Future<void> toggleShuffle();
   Future<void> addToQueue(Track track);
+  Future<void> addTracksToQueue(List<Track> tracks);
   Future<void> reorderQueue(int oldIndex, int newIndex);
   Future<void> removeFromQueue(int index);
   Future<void> updateTrackMetadata(Track track);

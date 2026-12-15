@@ -10,15 +10,12 @@ abstract final class NyroColors {
   static const Color surfaceElevated = Color(0xFF191A25);
   static const Color surfacePressed = Color(0xFF232434);
 
-  /// Subtle translucent fills and bevels reserved for elevated chrome.
+  /// Subtle translucent fills and borders reserved for elevated chrome.
   static const Color surfaceGlass = Color(0xEB151621); // ~92% obsidian glass
   static const Color surfaceHighlight = Color(0x14FFFFFF); // ~8% white
-  static const Color borderFaint = Color(
-    0x0DFFFFFF,
-  ); // ~5% white (list dividers)
+  static const Color borderFaint = Color(0x0DFFFFFF); // ~5% white (dividers)
   static const Color borderSubtle = Color(0x18FFFFFF); // ~9% white
   static const Color borderStrong = Color(0x2BFFFFFF); // ~17% white
-  static const Color borderBevel = Color(0x24F5F3FA); // top-edge specular line
 
   /// Text hierarchy (all >= 5.4:1 on elevated surfaces).
   static const Color textPrimary = Color(0xFFF5F3FA);
@@ -35,6 +32,12 @@ abstract final class NyroColors {
   static const Color accentBorder = Color(0x52A78BFA);
   static const Color onAccent = Color(0xFF0E0A1C);
 
+  /// Fallback artwork gradient stops.
+  static const Color artworkFallbackActiveStart = Color(0xFF241D3B);
+  static const Color artworkFallbackActiveEnd = Color(0xFF131320);
+  static const Color artworkFallbackIdleStart = Color(0xFF1A1B27);
+  static const Color artworkFallbackIdleEnd = Color(0xFF101119);
+
   /// Semantic feedback colors.
   static const Color success = Color(0xFF65C99A);
   static const Color successTint = Color(0x1F65C99A);
@@ -50,7 +53,6 @@ abstract final class NyroSpacing {
   static const double md = 16;
   static const double lg = 24;
   static const double xl = 32;
-  static const double xxl = 48;
 }
 
 abstract final class NyroRadius {
@@ -65,10 +67,12 @@ abstract final class NyroRadius {
 abstract final class NyroLayout {
   /// Fixed row extent for track lists — enables O(1) scroll offset math.
   static const double trackRowHeight = 68;
+  static const double trackArtworkSize = 48;
   static const double minTouchTarget = 48;
   static const double compactTouchTarget = 44;
   static const double navBarHeight = 62;
   static const double listBottomClearance = 132;
+  static const double trackListCacheExtent = 600;
 }
 
 abstract final class NyroDurations {
@@ -76,32 +80,15 @@ abstract final class NyroDurations {
   static const Duration fast = Duration(milliseconds: 150);
   static const Duration normal = Duration(milliseconds: 240);
   static const Duration emphasis = Duration(milliseconds: 340);
-  static const Duration entrance = Duration(milliseconds: 420);
   static const Duration launchIntro = Duration(milliseconds: 950);
 }
 
 abstract final class NyroMotion {
-  /// Decisive hardware snap for press feedback and toggles.
   static const Curve snappy = Cubic(0.2, 0.9, 0.25, 1.0);
-
-  /// Exponential-feel deceleration for entrances and sheet transitions.
   static const Curve decelerate = Cubic(0.16, 1.0, 0.3, 1.0);
-
-  /// Strong, fluid ease-out for reveals and organic bar growth.
   static const Curve smoothOut = Cubic(0.23, 1.0, 0.32, 1.0);
-
-  /// Published easeInOutCubic for silky orbital motion on screen.
   static const Curve smoothInOut = Cubic(0.65, 0.0, 0.35, 1.0);
-
-  /// Clean accelerated exit (faster exit than enter).
   static const Curve exit = Cubic(0.4, 0.0, 1.0, 1.0);
-
-  /// Tactile spring physics for interactive settle and artwork flight.
-  static const SpringDescription tactileSpring = SpringDescription(
-    mass: 1.0,
-    stiffness: 420.0,
-    damping: 32.0,
-  );
 }
 
 /// Flutter ThemeExtension carrying all NYRO design tokens cleanly through ThemeData.
@@ -117,7 +104,6 @@ class NyroDesignTokens extends ThemeExtension<NyroDesignTokens> {
     required this.hairlineFaint,
     required this.hairline,
     required this.hairlineStrong,
-    required this.hairlineBevel,
     required this.inkPrimary,
     required this.inkSecondary,
     required this.inkMuted,
@@ -151,7 +137,6 @@ class NyroDesignTokens extends ThemeExtension<NyroDesignTokens> {
   final Color hairlineFaint;
   final Color hairline;
   final Color hairlineStrong;
-  final Color hairlineBevel;
   final Color inkPrimary;
   final Color inkSecondary;
   final Color inkMuted;
@@ -185,7 +170,6 @@ class NyroDesignTokens extends ThemeExtension<NyroDesignTokens> {
     hairlineFaint: NyroColors.borderFaint,
     hairline: NyroColors.borderSubtle,
     hairlineStrong: NyroColors.borderStrong,
-    hairlineBevel: NyroColors.borderBevel,
     inkPrimary: NyroColors.textPrimary,
     inkSecondary: NyroColors.textSecondary,
     inkMuted: NyroColors.textMuted,
@@ -233,7 +217,6 @@ class NyroDesignTokens extends ThemeExtension<NyroDesignTokens> {
     Color? hairlineFaint,
     Color? hairline,
     Color? hairlineStrong,
-    Color? hairlineBevel,
     Color? inkPrimary,
     Color? inkSecondary,
     Color? inkMuted,
@@ -267,7 +250,6 @@ class NyroDesignTokens extends ThemeExtension<NyroDesignTokens> {
       hairlineFaint: hairlineFaint ?? this.hairlineFaint,
       hairline: hairline ?? this.hairline,
       hairlineStrong: hairlineStrong ?? this.hairlineStrong,
-      hairlineBevel: hairlineBevel ?? this.hairlineBevel,
       inkPrimary: inkPrimary ?? this.inkPrimary,
       inkSecondary: inkSecondary ?? this.inkSecondary,
       inkMuted: inkMuted ?? this.inkMuted,
@@ -295,7 +277,7 @@ class NyroDesignTokens extends ThemeExtension<NyroDesignTokens> {
 
   @override
   NyroDesignTokens lerp(covariant NyroDesignTokens? other, double t) {
-    if (other == null) return this;
+    if (other == null || identical(this, other)) return this;
     return NyroDesignTokens(
       canvas: Color.lerp(canvas, other.canvas, t) ?? canvas,
       deck: Color.lerp(deck, other.deck, t) ?? deck,
@@ -311,8 +293,6 @@ class NyroDesignTokens extends ThemeExtension<NyroDesignTokens> {
       hairline: Color.lerp(hairline, other.hairline, t) ?? hairline,
       hairlineStrong:
           Color.lerp(hairlineStrong, other.hairlineStrong, t) ?? hairlineStrong,
-      hairlineBevel:
-          Color.lerp(hairlineBevel, other.hairlineBevel, t) ?? hairlineBevel,
       inkPrimary: Color.lerp(inkPrimary, other.inkPrimary, t) ?? inkPrimary,
       inkSecondary:
           Color.lerp(inkSecondary, other.inkSecondary, t) ?? inkSecondary,

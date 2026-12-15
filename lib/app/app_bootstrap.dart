@@ -2,18 +2,15 @@ import 'dart:async';
 
 import 'package:audio_service/audio_service.dart';
 import 'package:audio_session/audio_session.dart';
-import 'package:flutter/services.dart';
-import 'package:flutter/widgets.dart';
 
 import '../core/constants/app_constants.dart';
 import '../core/database/app_database.dart';
 import '../core/logging/app_logger.dart';
 import '../core/platform/media_store_channel.dart';
-import '../core/theme/nyro_theme.dart';
 import '../core/theme/nyro_tokens.dart';
 import '../features/library/data/library_repository.dart';
 import '../features/library/data/scan_coordinator.dart';
-import '../features/library/presentation/library_controller.dart';
+import '../features/library/domain/library_sort_mode.dart';
 import '../features/player/data/music_audio_handler.dart';
 import '../features/player/data/playback_repository.dart';
 import '../features/player/domain/playback_controller_contract.dart';
@@ -36,22 +33,15 @@ class BootstrapResult {
 }
 
 Future<BootstrapResult> bootstrapNyro() async {
-  WidgetsFlutterBinding.ensureInitialized();
-
-  // Edge-to-edge and system bar appearance are configured natively in
-  // MainActivity.onCreate(). Never await SystemChrome.setEnabledSystemUIMode()
-  // here: if AudioService starts the FlutterEngine headless before an Activity
-  // attaches, Android's PlatformChannel drops the call without replying and
-  // deadlocks main() before runApp().
-  SystemChrome.setSystemUIOverlayStyle(NyroTheme.systemOverlayStyle);
-
   final database = AppDatabase.defaults();
   final mediaStoreClient = MethodChannelMediaStoreClient();
   final libraryRepository = LibraryRepository(database.libraryDao);
   final playlistRepository = PlaylistRepository(database.playlistDao);
   final playbackRepository = PlaybackRepository(database.playbackStateDao);
 
-  // Configure Android audio focus/session for music once at startup.
+  // Overlap local SQLite preference load with platform audio initialization.
+  final sortModeFuture = libraryRepository.getLibrarySortMode();
+
   try {
     final session = await AudioSession.instance;
     await session.configure(const AudioSessionConfiguration.music());
@@ -59,15 +49,17 @@ Future<BootstrapResult> bootstrapNyro() async {
     AppLogger.error('Bootstrap', 'AudioSession configuration failed', e);
   }
 
+  MusicAudioHandler buildHandler() => MusicAudioHandler(
+    playbackRepository: playbackRepository,
+    libraryRepository: libraryRepository,
+    playlistRepository: playlistRepository,
+    mediaStoreClient: mediaStoreClient,
+  );
+
   late final MusicAudioHandler audioHandler;
   try {
     audioHandler = await AudioService.init<MusicAudioHandler>(
-      builder: () => MusicAudioHandler(
-        playbackRepository: playbackRepository,
-        libraryRepository: libraryRepository,
-        playlistRepository: playlistRepository,
-        mediaStoreClient: mediaStoreClient,
-      ),
+      builder: buildHandler,
       config: const AudioServiceConfig(
         androidResumeOnClick: false,
         androidNotificationChannelId: AppConstants.audioNotificationChannelId,
@@ -93,12 +85,7 @@ Future<BootstrapResult> bootstrapNyro() async {
       e,
       st,
     );
-    audioHandler = MusicAudioHandler(
-      playbackRepository: playbackRepository,
-      libraryRepository: libraryRepository,
-      playlistRepository: playlistRepository,
-      mediaStoreClient: mediaStoreClient,
-    );
+    audioHandler = buildHandler();
   }
 
   final scanCoordinator = ScanCoordinator(
@@ -106,10 +93,8 @@ Future<BootstrapResult> bootstrapNyro() async {
     libraryRepository: libraryRepository,
   )..startObservingChanges();
 
-  final savedSortModeName = await libraryRepository.getLibrarySortModeName();
   final initialLibrarySortMode =
-      LibrarySortMode.tryParse(savedSortModeName) ??
-      LibrarySortMode.recentlyAdded;
+      await sortModeFuture ?? LibrarySortMode.recentlyAdded;
 
   // Restore last track & position in paused state (never autoplays).
   unawaited(audioHandler.restoreSavedState());

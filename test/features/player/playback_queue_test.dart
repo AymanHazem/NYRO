@@ -183,6 +183,14 @@ void main() {
       expect(afterDelete.trackIds, [2, 3, 5]);
       expect(afterDelete.currentIndex, 0);
       expect(afterDelete.currentTrack?.id, 2);
+
+      final batchAppended = PlaybackQueue.empty().appendTracks([
+        _track(10),
+        _track(11, available: false),
+        _track(12),
+      ]);
+      expect(batchAppended.trackIds, [10, 12]);
+      expect(batchAppended.currentIndex, 0);
     });
 
     test('playback speed only allows 1.0 to 3.0 in 0.25 increments', () {

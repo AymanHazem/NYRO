@@ -35,10 +35,13 @@ class MediaStoreBridge(
 
     private val permissionHandler = AudioPermissionHandler(appContext)
     private val mediaStoreQuery = MediaStoreQuery(appContext)
+    private val mediaArtworkLoader = MediaArtworkLoader(appContext)
     private val trackActionsHandler = TrackActionsHandler(
         appContext = appContext,
+        activityProvider = { activityRef.get() },
         mainHandler = mainHandler,
         workerExecutor = workerExecutor,
+        isDisposed = { disposed },
     )
 
     private val methodChannel = MethodChannel(messenger, METHOD_CHANNEL_NAME)
@@ -46,6 +49,8 @@ class MediaStoreBridge(
 
     private var eventSink: EventChannel.EventSink? = null
     private var contentObserver: ContentObserver? = null
+
+    @Volatile
     private var disposed = false
 
     init {
@@ -56,10 +61,15 @@ class MediaStoreBridge(
         eventChannel.setStreamHandler(this)
     }
 
-    fun onRequestPermissionsResult(requestCode: Int, grantResults: IntArray): Boolean {
+    fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray,
+    ): Boolean {
         if (permissionHandler.onRequestPermissionsResult(
                 activityRef.get(),
                 requestCode,
+                permissions,
                 grantResults,
             )
         ) {
@@ -73,6 +83,11 @@ class MediaStoreBridge(
     }
 
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
+        if (disposed) {
+            result.error("BRIDGE_DISPOSED", "MediaStore bridge has been disposed.", null)
+            return
+        }
+
         when (call.method) {
             "getAudioPermissionStatus" -> {
                 result.success(permissionHandler.getStatus(activityRef.get()))
@@ -96,45 +111,21 @@ class MediaStoreBridge(
             }
 
             "getExternalAudioVolumes" -> {
-                workerExecutor.execute {
-                    try {
-                        val volumes = mediaStoreQuery.getExternalAudioVolumes()
-                        mainHandler.post { result.success(volumes) }
-                    } catch (e: SecurityException) {
-                        mainHandler.post {
-                            result.error("PERMISSION_DENIED", e.message, null)
-                        }
-                    } catch (e: Exception) {
-                        mainHandler.post {
-                            result.error("MEDIA_STORE_ERROR", e.message, null)
-                        }
-                    }
-                }
+                runQueryAsync(result) { mediaStoreQuery.getExternalAudioVolumes() }
             }
 
             "getAudioTracksPage" -> {
                 val volumeName = call.argument<String>("volumeName")
                     ?: MediaStore.VOLUME_EXTERNAL
-                val afterId = (call.argument<Number>("afterId"))?.toLong() ?: 0L
-                val limit = (call.argument<Number>("limit"))?.toInt() ?: 300
+                val afterId = call.argument<Number>("afterId")?.toLong() ?: 0L
+                val limit = call.argument<Number>("limit")?.toInt() ?: 300
 
-                workerExecutor.execute {
-                    try {
-                        val page = mediaStoreQuery.getAudioTracksPage(
-                            volumeName = volumeName,
-                            afterId = afterId,
-                            requestedLimit = limit,
-                        )
-                        mainHandler.post { result.success(page) }
-                    } catch (e: SecurityException) {
-                        mainHandler.post {
-                            result.error("PERMISSION_DENIED", e.message, null)
-                        }
-                    } catch (e: Exception) {
-                        mainHandler.post {
-                            result.error("MEDIA_STORE_ERROR", e.message, null)
-                        }
-                    }
+                runQueryAsync(result) {
+                    mediaStoreQuery.getAudioTracksPage(
+                        volumeName = volumeName,
+                        afterId = afterId,
+                        requestedLimit = limit,
+                    )
                 }
             }
 
@@ -144,20 +135,15 @@ class MediaStoreBridge(
                     result.success(null)
                     return
                 }
-                val albumId = (call.argument<Number>("albumId"))?.toLong()
-                val size = (call.argument<Number>("size"))?.toInt() ?: 256
+                val albumId = call.argument<Number>("albumId")?.toLong()
+                val size = call.argument<Number>("size")?.toInt() ?: 256
 
-                workerExecutor.execute {
-                    try {
-                        val bytes = mediaStoreQuery.loadAlbumArtBytes(
-                            contentUriString = contentUri,
-                            albumId = albumId,
-                            sizePx = size,
-                        )
-                        mainHandler.post { result.success(bytes) }
-                    } catch (_: Exception) {
-                        mainHandler.post { result.success(null) }
-                    }
+                runNullableAsync(result) {
+                    mediaArtworkLoader.loadAlbumArtBytes(
+                        contentUriString = contentUri,
+                        albumId = albumId,
+                        sizePx = size,
+                    )
                 }
             }
 
@@ -167,65 +153,41 @@ class MediaStoreBridge(
                     result.success(null)
                     return
                 }
-                val albumId = (call.argument<Number>("albumId"))?.toLong()
-                val size = (call.argument<Number>("size"))?.toInt() ?: 512
+                val albumId = call.argument<Number>("albumId")?.toLong()
+                val size = call.argument<Number>("size")?.toInt() ?: 512
 
-                workerExecutor.execute {
-                    try {
-                        val path = mediaStoreQuery.resolveMediaArtworkFile(
-                            contentUriString = contentUri,
-                            albumId = albumId,
-                            sizePx = size,
-                        )
-                        mainHandler.post { result.success(path) }
-                    } catch (_: Exception) {
-                        mainHandler.post { result.success(null) }
-                    }
+                runNullableAsync(result) {
+                    mediaArtworkLoader.resolveMediaArtworkFile(
+                        contentUriString = contentUri,
+                        albumId = albumId,
+                        sizePx = size,
+                    )
                 }
             }
 
             "shareAudioTrack" -> {
-                val contentUri = call.argument<String>("contentUri")
-                if (contentUri.isNullOrBlank()) {
-                    result.error("INVALID_ARGS", "Missing contentUri.", null)
-                    return
-                }
-                val title = call.argument<String>("title")
-                val mimeType = call.argument<String>("mimeType")
+                val contentUri = call.requireContentUri(result) ?: return
                 trackActionsHandler.shareAudioTrack(
-                    activity = activityRef.get(),
                     contentUriString = contentUri,
-                    title = title,
-                    mimeType = mimeType,
+                    title = call.argument<String>("title"),
+                    mimeType = call.argument<String>("mimeType"),
                     result = result,
                 )
             }
 
             "setAsRingtone" -> {
-                val contentUri = call.argument<String>("contentUri")
-                if (contentUri.isNullOrBlank()) {
-                    result.error("INVALID_ARGS", "Missing contentUri.", null)
-                    return
-                }
-                val title = call.argument<String>("title")
-                val mimeType = call.argument<String>("mimeType")
+                val contentUri = call.requireContentUri(result) ?: return
                 trackActionsHandler.setAsRingtone(
-                    activity = activityRef.get(),
                     contentUriString = contentUri,
-                    title = title,
-                    mimeType = mimeType,
+                    title = call.argument<String>("title"),
+                    mimeType = call.argument<String>("mimeType"),
                     result = result,
                 )
             }
 
             "deleteTrackFromDevice" -> {
-                val contentUri = call.argument<String>("contentUri")
-                if (contentUri.isNullOrBlank()) {
-                    result.error("INVALID_ARGS", "Missing contentUri.", null)
-                    return
-                }
+                val contentUri = call.requireContentUri(result) ?: return
                 trackActionsHandler.deleteTrackFromDevice(
-                    activity = activityRef.get(),
                     contentUriString = contentUri,
                     result = result,
                 )
@@ -270,6 +232,7 @@ class MediaStoreBridge(
     fun dispose() {
         if (disposed) return
         disposed = true
+        permissionHandler.dispose()
         trackActionsHandler.dispose()
         unregisterObserver()
         eventSink = null
@@ -286,6 +249,62 @@ class MediaStoreBridge(
             eventChannel.setStreamHandler(null)
         }
         workerExecutor.shutdown()
+    }
+
+    private fun MethodCall.requireContentUri(result: MethodChannel.Result): String? {
+        val contentUri = argument<String>("contentUri")
+        if (contentUri.isNullOrBlank()) {
+            result.error("INVALID_ARGS", "Missing contentUri.", null)
+            return null
+        }
+        return contentUri
+    }
+
+    private inline fun runQueryAsync(
+        result: MethodChannel.Result,
+        crossinline block: () -> Any?,
+    ) {
+        if (disposed || workerExecutor.isShutdown) return
+        try {
+            workerExecutor.execute {
+                if (disposed) return@execute
+                try {
+                    val value = block()
+                    postResult { result.success(value) }
+                } catch (e: SecurityException) {
+                    postResult { result.error("PERMISSION_DENIED", e.message, null) }
+                } catch (e: Exception) {
+                    postResult { result.error("MEDIA_STORE_ERROR", e.message, null) }
+                }
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    private inline fun runNullableAsync(
+        result: MethodChannel.Result,
+        crossinline block: () -> Any?,
+    ) {
+        if (disposed || workerExecutor.isShutdown) return
+        try {
+            workerExecutor.execute {
+                if (disposed) return@execute
+                val value = try {
+                    block()
+                } catch (_: Exception) {
+                    null
+                }
+                postResult { result.success(value) }
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    private inline fun postResult(crossinline block: () -> Unit) {
+        if (disposed) return
+        mainHandler.post {
+            if (!disposed) block()
+        }
     }
 
     private fun unregisterObserver() {

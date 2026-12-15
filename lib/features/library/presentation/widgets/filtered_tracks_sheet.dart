@@ -2,12 +2,14 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../app/providers.dart';
+import '../../../../core/constants/app_constants.dart';
 import '../../../../core/theme/nyro_theme.dart';
 import '../../../../core/theme/nyro_tokens.dart';
 import '../../../../core/utils/formatters.dart';
 import '../../../../core/utils/text_direction_utils.dart';
 import '../../../../shared/widgets/artwork_thumbnail.dart';
 import '../../../../shared/widgets/empty_state_view.dart';
+import '../../../../shared/widgets/nyro_feedback.dart';
 import '../library_controller.dart';
 
 Future<void> showFilteredTracksSheet(BuildContext context) {
@@ -25,10 +27,13 @@ class _FilteredTracksSheetBody extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final filteredAsync = ref.watch(durationFilteredTracksProvider);
     final textTheme = Theme.of(context).textTheme;
+    final tokens = context.nyro;
+    final sheetContext = context;
+    const minMinutes = AppConstants.minAutoIncludeDurationMinutes;
 
     return SafeArea(
       child: SizedBox(
-        height: MediaQuery.of(context).size.height * 0.78,
+        height: MediaQuery.sizeOf(context).height * 0.78,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -45,7 +50,7 @@ class _FilteredTracksSheetBody extends ConsumerWidget {
                   Text('Filtered tracks', style: textTheme.titleLarge),
                   const SizedBox(height: 4),
                   Text(
-                    'Tracks below 2 minutes or removed from library appear here unless you add them.',
+                    'Tracks below $minMinutes minutes or removed from library appear here unless you add them.',
                     style: textTheme.bodySmall,
                   ),
                 ],
@@ -67,13 +72,13 @@ class _FilteredTracksSheetBody extends ConsumerWidget {
                       icon: Icons.check_circle_outline_rounded,
                       title: 'No filtered tracks',
                       message:
-                          'No tracks below 2 minutes or removed from library.',
+                          'No tracks below $minMinutes minutes or removed from library.',
                     );
                   }
 
                   return ListView.builder(
                     itemCount: tracks.length,
-                    itemBuilder: (context, index) {
+                    itemBuilder: (tileContext, index) {
                       final track = tracks[index];
                       return ListTile(
                         leading: ArtworkThumbnail(
@@ -86,7 +91,7 @@ class _FilteredTracksSheetBody extends ConsumerWidget {
                           track.displayTitle,
                           textDirection: resolveTextDirection(
                             track.displayTitle,
-                            fallback: Directionality.of(context),
+                            fallback: Directionality.of(tileContext),
                           ),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
@@ -100,13 +105,13 @@ class _FilteredTracksSheetBody extends ConsumerWidget {
                             overflow: TextOverflow.ellipsis,
                             style: textTheme.labelSmall
                                 ?.merge(NyroTheme.tabularStyle)
-                                .copyWith(color: context.nyro.inkMuted),
+                                .copyWith(color: tokens.inkMuted),
                           ),
                         ),
                         trailing: FilledButton.tonal(
                           style: FilledButton.styleFrom(
-                            backgroundColor: context.nyro.accentTint,
-                            foregroundColor: context.nyro.accentSoft,
+                            backgroundColor: tokens.accentTint,
+                            foregroundColor: tokens.accentSoft,
                             minimumSize: const Size(
                               68,
                               NyroLayout.compactTouchTarget,
@@ -117,13 +122,10 @@ class _FilteredTracksSheetBody extends ConsumerWidget {
                             await ref
                                 .read(libraryControllerProvider.notifier)
                                 .setTrackUserIncluded(track.id, true);
-                            if (context.mounted) {
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                SnackBar(
-                                  content: Text(
-                                    'Added "${track.displayTitle}" to Library',
-                                  ),
-                                ),
+                            if (sheetContext.mounted) {
+                              showNyroSnackBar(
+                                sheetContext,
+                                'Added "${track.displayTitle}" to Library',
                               );
                             }
                           },

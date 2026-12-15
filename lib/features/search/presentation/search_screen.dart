@@ -10,12 +10,20 @@ import '../../../core/utils/formatters.dart';
 import '../../../core/utils/text_direction_utils.dart';
 import '../../../shared/widgets/empty_state_view.dart';
 import '../../../shared/widgets/nyro_skeleton.dart';
+import '../../../shared/widgets/nyro_track_list.dart';
 import '../../../shared/widgets/track_actions_sheet.dart';
-import '../../../shared/widgets/track_tile.dart';
 import '../../library/domain/track.dart';
 import '../../player/domain/playback_context.dart';
 
-enum _SearchScope { all, title, artist, album }
+enum _SearchScope {
+  all('All'),
+  title('Titles'),
+  artist('Artists'),
+  album('Albums');
+
+  const _SearchScope(this.label);
+  final String label;
+}
 
 class SearchScreen extends ConsumerStatefulWidget {
   const SearchScreen({super.key});
@@ -44,13 +52,14 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
         setState(() => _debouncedQuery = value.trim());
       }
     });
-    setState(() {});
   }
 
   void _clearQuery() {
     _debounce?.cancel();
     _controller.clear();
-    setState(() => _debouncedQuery = '');
+    if (_debouncedQuery.isNotEmpty) {
+      setState(() => _debouncedQuery = '');
+    }
   }
 
   List<Track> _filterByScope(List<Track> tracks, String query) {
@@ -69,13 +78,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
   @override
   Widget build(BuildContext context) {
     final tokens = context.nyro;
-    final currentTrackId = ref.watch(
-      playbackSnapshotProvider.select((s) => s.value?.currentTrack?.id),
-    );
-    final isPlaying = ref.watch(
-      playbackSnapshotProvider.select((s) => s.value?.isPlaying ?? false),
-    );
-
+    final activePlayback = ref.watch(activePlaybackTrackProvider);
     final searchAsync = _debouncedQuery.isEmpty
         ? null
         : ref.watch(searchTracksProvider(_debouncedQuery));
@@ -86,27 +89,35 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
         titleSpacing: 0,
         title: Padding(
           padding: const EdgeInsetsDirectional.only(end: NyroSpacing.md),
-          child: TextField(
-            controller: _controller,
-            autofocus: true,
-            textDirection: resolveTextDirection(
-              _controller.text,
-              fallback: Directionality.of(context),
-            ),
-            onChanged: _onQueryChanged,
-            textInputAction: TextInputAction.search,
-            decoration: InputDecoration(
-              hintText: 'Search tracks, artists, albums',
-              isDense: true,
-              prefixIcon: Icon(Icons.search_rounded, color: tokens.inkMuted),
-              suffixIcon: _controller.text.isNotEmpty
-                  ? IconButton(
-                      tooltip: 'Clear search',
-                      onPressed: _clearQuery,
-                      icon: const Icon(Icons.close_rounded, size: 20),
-                    )
-                  : null,
-            ),
+          child: ValueListenableBuilder<TextEditingValue>(
+            valueListenable: _controller,
+            builder: (context, value, _) {
+              return TextField(
+                controller: _controller,
+                autofocus: true,
+                textDirection: resolveTextDirection(
+                  value.text,
+                  fallback: Directionality.of(context),
+                ),
+                onChanged: _onQueryChanged,
+                textInputAction: TextInputAction.search,
+                decoration: InputDecoration(
+                  hintText: 'Search tracks, artists, albums',
+                  isDense: true,
+                  prefixIcon: Icon(
+                    Icons.search_rounded,
+                    color: tokens.inkMuted,
+                  ),
+                  suffixIcon: value.text.isNotEmpty
+                      ? IconButton(
+                          tooltip: 'Clear search',
+                          onPressed: _clearQuery,
+                          icon: const Icon(Icons.close_rounded, size: 20),
+                        )
+                      : null,
+                ),
+              );
+            },
           ),
         ),
       ),
@@ -122,12 +133,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
               children: [
                 for (final scope in _SearchScope.values) ...[
                   ChoiceChip(
-                    label: Text(switch (scope) {
-                      _SearchScope.all => 'All',
-                      _SearchScope.title => 'Titles',
-                      _SearchScope.artist => 'Artists',
-                      _SearchScope.album => 'Albums',
-                    }),
+                    label: Text(scope.label),
                     selected: _scope == scope,
                     onSelected: (_) => setState(() => _scope = scope),
                   ),
@@ -186,41 +192,31 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                             ),
                           ),
                           Expanded(
-                            child: ListView.builder(
+                            child: NyroTrackList(
+                              tracks: results,
+                              keyPrefix: 'search',
+                              currentTrackId: activePlayback.trackId,
+                              isPlaying: activePlayback.isPlaying,
                               padding: const EdgeInsets.only(
                                 bottom: NyroLayout.listBottomClearance,
                               ),
-                              itemExtent: NyroLayout.trackRowHeight,
-                              scrollCacheExtent: const ScrollCacheExtent.pixels(
-                                600,
-                              ),
-                              itemCount: results.length,
-                              itemBuilder: (context, index) {
-                                final track = results[index];
-                                final isCurrent = track.id == currentTrackId;
-                                return TrackTile(
-                                  key: ValueKey('search_${track.id}'),
-                                  track: track,
-                                  isCurrent: isCurrent,
-                                  isPlaying: isCurrent && isPlaying,
-                                  onTap: () {
-                                    ref
-                                        .read(playbackHandlerProvider)
-                                        .playFromSource(
-                                          sourceTracks: results,
-                                          startTrackId: track.id,
-                                          context: PlaybackContext.search(
-                                            query: _debouncedQuery,
-                                          ),
-                                        );
-                                  },
-                                  onMorePressed: () => showTrackActionsSheet(
+                              onTrackTap: (track) {
+                                ref
+                                    .read(playbackHandlerProvider)
+                                    .playFromSource(
+                                      sourceTracks: results,
+                                      startTrackId: track.id,
+                                      context: PlaybackContext.search(
+                                        query: _debouncedQuery,
+                                      ),
+                                    );
+                              },
+                              onTrackMorePressed: (track) =>
+                                  showTrackActionsSheet(
                                     context: context,
                                     ref: ref,
                                     track: track,
                                   ),
-                                );
-                              },
                             ),
                           ),
                         ],

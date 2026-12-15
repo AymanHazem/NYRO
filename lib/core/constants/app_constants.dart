@@ -1,7 +1,6 @@
 abstract final class AppConstants {
   static const String appName = 'NYRO';
   static const String appVersion = '1.0.0';
-  static const String applicationId = 'dev.nyro.musicplayer';
 
   static const String mediaStoreMethodChannel =
       'dev.nyro.musicplayer/media_store';
@@ -12,6 +11,8 @@ abstract final class AppConstants {
       'dev.nyro.musicplayer.channel.playback';
   static const String audioNotificationChannelName = 'NYRO Playback';
 
+  static const int singletonRowId = 1;
+  static const int sqlInChunkSize = 400;
   static const int mediaStorePageSize = 300;
   static const Duration mediaObserverDebounce = Duration(milliseconds: 750);
   static const Duration searchDebounce = Duration(milliseconds: 220);
@@ -41,13 +42,18 @@ abstract final class AppConstants {
     );
   }
 
-  static const Duration previousRestartThreshold = Duration(seconds: 3);
+  static bool isDefaultPlaybackSpeed(double speed) {
+    return (speed - defaultPlaybackSpeed).abs() < 0.01;
+  }
+
   static const Duration progressPersistInterval = Duration(seconds: 5);
 
   static const String favoritesPlaylistId = 'favorites';
   static const String favoritesPlaylistName = 'Favorites';
+  static const String libraryContextWireValue = 'library';
 
-  // Automatic library duration filter: exclude tracks shorter than 2 minutes
-  // unless explicitly included by the user (no upper duration limit).
-  static const int minAutoIncludeDurationMs = 2 * 60 * 1000;
+  // Exclude tracks shorter than 2 minutes unless manually included.
+  static const int minAutoIncludeDurationMinutes = 2;
+  static const int minAutoIncludeDurationMs =
+      minAutoIncludeDurationMinutes * 60 * 1000;
 }

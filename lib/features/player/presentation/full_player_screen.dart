@@ -11,16 +11,17 @@ import '../../../core/utils/formatters.dart';
 import '../../../core/utils/text_direction_utils.dart';
 import '../../../shared/widgets/artwork_thumbnail.dart';
 import '../../../shared/widgets/empty_state_view.dart';
+import '../../../shared/widgets/nyro_feedback.dart';
 import '../../../shared/widgets/nyro_motion.dart';
 import '../../../shared/widgets/nyro_transport_controls.dart';
 import '../../../shared/widgets/track_actions_sheet.dart';
+import '../../library/domain/track.dart';
 import '../../playlists/presentation/playlist_controller.dart';
 import '../domain/playback_context.dart';
 import 'queue_sheet.dart';
+import 'widgets/seek_progress_section.dart';
+import 'widgets/speed_picker_sheet.dart';
 
-/// Emotional centerpiece of NYRO: sculpted nocturnal listening stage with
-/// Hero artwork flight, zero-IntrinsicHeight layout, and hardware-precision
-/// scrubber and transport deck.
 class FullPlayerScreen extends ConsumerWidget {
   const FullPlayerScreen({super.key});
 
@@ -30,9 +31,6 @@ class FullPlayerScreen extends ConsumerWidget {
     final snapshot = ref.watch(playbackSnapshotProvider).value;
     final track = snapshot?.currentTrack;
     final handler = ref.read(playbackHandlerProvider);
-    final favoriteIds =
-        ref.watch(favoriteTrackIdsProvider).value ?? const <int>{};
-    final isFavorite = track != null && favoriteIds.contains(track.id);
 
     if (snapshot == null || track == null) {
       return Scaffold(
@@ -56,18 +54,13 @@ class FullPlayerScreen extends ConsumerWidget {
     }
 
     final textTheme = Theme.of(context).textTheme;
-    final contextLabel = switch (snapshot.queue.context.type) {
-      PlaybackContextType.library => 'Library',
-      PlaybackContextType.playlist =>
-        snapshot.queue.context.label ?? 'Playlist',
-      PlaybackContextType.search => 'Search Results',
-    };
+    final contextLabel = snapshot.queue.context.displayLabel;
+    final hasCustomSpeed = !AppConstants.isDefaultPlaybackSpeed(snapshot.speed);
 
     return Scaffold(
       backgroundColor: tokens.canvas,
       body: Stack(
         children: [
-          // Restrained ambient violet aura behind the artwork stage.
           Positioned(
             top: -70,
             left: -50,
@@ -93,7 +86,7 @@ class FullPlayerScreen extends ConsumerWidget {
           SafeArea(
             child: LayoutBuilder(
               builder: (context, constraints) {
-                final isCompactHeight = constraints.maxHeight < 600;
+                final isCompact = constraints.maxHeight < 600;
                 final maxArtByWidth = (constraints.maxWidth - 64).clamp(
                   172.0,
                   348.0,
@@ -193,46 +186,12 @@ class FullPlayerScreen extends ConsumerWidget {
                       ),
                     ),
                     const SizedBox(width: NyroSpacing.xs),
-                    NyroPressScale(
-                      pressedScale: 0.88,
-                      child: IconButton(
-                        tooltip: isFavorite
-                            ? 'Remove from Favorites'
-                            : 'Add to Favorites',
-                        onPressed: () async {
-                          HapticFeedback.selectionClick();
-                          final added = await ref
-                              .read(playlistCommandsProvider)
-                              .toggleFavorite(track.id);
-                          if (context.mounted) {
-                            ScaffoldMessenger.of(context)
-                              ..hideCurrentSnackBar()
-                              ..showSnackBar(
-                                SnackBar(
-                                  content: Text(
-                                    added
-                                        ? 'Added "${track.displayTitle}" to Favorites'
-                                        : 'Removed "${track.displayTitle}" from Favorites',
-                                  ),
-                                ),
-                              );
-                          }
-                        },
-                        icon: Icon(
-                          isFavorite
-                              ? Icons.favorite_rounded
-                              : Icons.favorite_border_rounded,
-                          size: 24,
-                          color: isFavorite
-                              ? tokens.accent
-                              : tokens.inkSecondary,
-                        ),
-                      ),
-                    ),
+                    _FavoriteToggleButton(track: track),
                   ],
                 );
 
-                final seekSection = _SeekProgressSection(
+                final seekSection = SeekProgressSection(
+                  trackId: track.id,
                   duration: snapshot.effectiveDuration,
                   onSeek: handler.seek,
                 );
@@ -311,15 +270,15 @@ class FullPlayerScreen extends ConsumerWidget {
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
                         TextButton.icon(
-                          onPressed: () => _showSpeedSheet(
-                            context,
-                            snapshot.speed,
-                            handler.setPlaybackSpeed,
+                          onPressed: () => showSpeedPickerSheet(
+                            context: context,
+                            currentSpeed: snapshot.speed,
+                            onChanged: handler.setPlaybackSpeed,
                           ),
                           icon: Icon(
                             Icons.speed_rounded,
                             size: 18,
-                            color: snapshot.speed != 1.0
+                            color: hasCustomSpeed
                                 ? tokens.accentSoft
                                 : tokens.inkSecondary,
                           ),
@@ -328,7 +287,7 @@ class FullPlayerScreen extends ConsumerWidget {
                             textDirection: TextDirection.ltr,
                             style: NyroTheme.tabularStyle.copyWith(
                               fontWeight: FontWeight.w600,
-                              color: snapshot.speed != 1.0
+                              color: hasCustomSpeed
                                   ? tokens.accentSoft
                                   : tokens.inkPrimary,
                             ),
@@ -338,7 +297,6 @@ class FullPlayerScreen extends ConsumerWidget {
                           tooltip: 'Add to playlist',
                           onPressed: () => showAddToPlaylistSheet(
                             context: context,
-                            ref: ref,
                             trackIds: [track.id],
                           ),
                           icon: Icon(
@@ -370,65 +328,54 @@ class FullPlayerScreen extends ConsumerWidget {
                 final errorSection = snapshot.error != null
                     ? Padding(
                         padding: const EdgeInsets.only(bottom: NyroSpacing.md),
-                        child: _PlaybackErrorBanner(
+                        child: NyroErrorBanner(
                           message: snapshot.error!.message,
-                          canSkipNext: snapshot.queue.hasNext,
-                          onRetry: handler.retryCurrentTrack,
-                          onNext: handler.skipToNext,
                           onDismiss: handler.dismissError,
+                          actions: [
+                            TextButton(
+                              onPressed: handler.retryCurrentTrack,
+                              child: const Text('Retry'),
+                            ),
+                            if (snapshot.queue.hasNext)
+                              TextButton(
+                                onPressed: handler.skipToNext,
+                                child: const Text('Skip next'),
+                              ),
+                          ],
                         ),
                       )
                     : const SizedBox.shrink();
 
-                if (isCompactHeight) {
-                  return SingleChildScrollView(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: NyroSpacing.lg,
-                      vertical: NyroSpacing.xs,
-                    ),
-                    child: Column(
-                      children: [
-                        header,
-                        const SizedBox(height: NyroSpacing.md),
-                        artworkStage,
-                        const SizedBox(height: NyroSpacing.lg),
-                        errorSection,
-                        titleRow,
-                        const SizedBox(height: NyroSpacing.md),
-                        seekSection,
-                        const SizedBox(height: NyroSpacing.sm),
-                        transportRow,
-                        const SizedBox(height: NyroSpacing.md),
-                        utilityConsole,
-                        const SizedBox(height: NyroSpacing.md),
-                      ],
-                    ),
-                  );
-                }
+                final bodyChildren = <Widget>[
+                  header,
+                  isCompact
+                      ? const SizedBox(height: NyroSpacing.md)
+                      : const Spacer(flex: 2),
+                  artworkStage,
+                  isCompact
+                      ? const SizedBox(height: NyroSpacing.lg)
+                      : const Spacer(flex: 2),
+                  errorSection,
+                  titleRow,
+                  SizedBox(height: isCompact ? NyroSpacing.md : NyroSpacing.lg),
+                  seekSection,
+                  SizedBox(height: isCompact ? NyroSpacing.sm : NyroSpacing.md),
+                  transportRow,
+                  SizedBox(height: isCompact ? NyroSpacing.md : NyroSpacing.lg),
+                  utilityConsole,
+                  isCompact
+                      ? const SizedBox(height: NyroSpacing.md)
+                      : const Spacer(),
+                ];
 
-                return Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: NyroSpacing.lg,
-                    vertical: NyroSpacing.xs,
-                  ),
-                  child: Column(
-                    children: [
-                      header,
-                      const Spacer(flex: 2),
-                      artworkStage,
-                      const Spacer(flex: 2),
-                      errorSection,
-                      titleRow,
-                      const SizedBox(height: NyroSpacing.lg),
-                      seekSection,
-                      const SizedBox(height: NyroSpacing.md),
-                      transportRow,
-                      const SizedBox(height: NyroSpacing.lg),
-                      utilityConsole,
-                      const Spacer(),
-                    ],
-                  ),
+                const padding = EdgeInsets.symmetric(
+                  horizontal: NyroSpacing.lg,
+                  vertical: NyroSpacing.xs,
                 );
+                final column = Column(children: bodyChildren);
+                return isCompact
+                    ? SingleChildScrollView(padding: padding, child: column)
+                    : Padding(padding: padding, child: column);
               },
             ),
           ),
@@ -436,20 +383,46 @@ class FullPlayerScreen extends ConsumerWidget {
       ),
     );
   }
+}
 
-  Future<void> _showSpeedSheet(
-    BuildContext context,
-    double currentSpeed,
-    Future<void> Function(double speed) onChanged,
-  ) {
-    return showModalBottomSheet<void>(
-      context: context,
-      builder: (sheetContext) {
-        return _SpeedPickerSheet(
-          initialSpeed: currentSpeed,
-          onChanged: onChanged,
-        );
-      },
+class _FavoriteToggleButton extends ConsumerWidget {
+  const _FavoriteToggleButton({required this.track});
+
+  final Track track;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final tokens = context.nyro;
+    final isFavorite = ref.watch(
+      favoriteTrackIdsProvider.select(
+        (ids) => ids.value?.contains(track.id) ?? false,
+      ),
+    );
+
+    return NyroPressScale(
+      pressedScale: 0.88,
+      child: IconButton(
+        tooltip: isFavorite ? 'Remove from Favorites' : 'Add to Favorites',
+        onPressed: () async {
+          HapticFeedback.selectionClick();
+          final added = await ref
+              .read(playlistCommandsProvider)
+              .toggleFavorite(track.id);
+          if (context.mounted) {
+            showNyroSnackBar(
+              context,
+              added
+                  ? 'Added "${track.displayTitle}" to Favorites'
+                  : 'Removed "${track.displayTitle}" from Favorites',
+            );
+          }
+        },
+        icon: Icon(
+          isFavorite ? Icons.favorite_rounded : Icons.favorite_border_rounded,
+          size: 24,
+          color: isFavorite ? tokens.accent : tokens.inkSecondary,
+        ),
+      ),
     );
   }
 }
@@ -473,8 +446,6 @@ class _ModeToggleButton extends StatelessWidget {
     final disableAnimations = MediaQuery.disableAnimationsOf(context);
     return Semantics(
       toggled: active,
-      button: true,
-      label: tooltip,
       child: IconButton(
         tooltip: tooltip,
         onPressed: onPressed,
@@ -499,285 +470,6 @@ class _ModeToggleButton extends StatelessWidget {
             ),
           ],
         ),
-      ),
-    );
-  }
-}
-
-class _SeekProgressSection extends ConsumerStatefulWidget {
-  const _SeekProgressSection({required this.duration, required this.onSeek});
-
-  final Duration duration;
-  final Future<void> Function(Duration position) onSeek;
-
-  @override
-  ConsumerState<_SeekProgressSection> createState() =>
-      _SeekProgressSectionState();
-}
-
-class _SeekProgressSectionState extends ConsumerState<_SeekProgressSection> {
-  double? _dragMs;
-
-  @override
-  Widget build(BuildContext context) {
-    final tokens = context.nyro;
-    final livePosition =
-        ref.watch(playbackPositionProvider).value ?? Duration.zero;
-    final totalMs = widget.duration.inMilliseconds.toDouble();
-    final safeMax = totalMs > 0 ? totalMs : 1.0;
-    final currentMs = (_dragMs ?? livePosition.inMilliseconds.toDouble()).clamp(
-      0.0,
-      safeMax,
-    );
-    final displayedPosition = Duration(milliseconds: currentMs.round());
-    final isDragging = _dragMs != null;
-
-    final timeStyle = Theme.of(context).textTheme.labelMedium
-        ?.merge(NyroTheme.tabularStyle)
-        .copyWith(color: isDragging ? tokens.inkPrimary : tokens.inkSecondary);
-
-    return RepaintBoundary(
-      child: Directionality(
-        textDirection: TextDirection.ltr,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            SliderTheme(
-              data: SliderTheme.of(context).copyWith(
-                trackHeight: isDragging ? 5.0 : 3.5,
-                trackShape: const _FlushSliderTrackShape(),
-                thumbShape: RoundSliderThumbShape(
-                  enabledThumbRadius: isDragging ? 8.0 : 6.0,
-                ),
-                overlayShape: const RoundSliderOverlayShape(overlayRadius: 16),
-                activeTrackColor: isDragging
-                    ? tokens.accentSoft
-                    : tokens.accent,
-                inactiveTrackColor: tokens.hairlineStrong,
-              ),
-              child: Slider(
-                padding: const EdgeInsets.symmetric(vertical: 10),
-                value: currentMs,
-                min: 0,
-                max: safeMax,
-                onChanged: totalMs > 0
-                    ? (val) => setState(() => _dragMs = val)
-                    : null,
-                onChangeEnd: totalMs > 0
-                    ? (val) {
-                        setState(() => _dragMs = null);
-                        widget.onSeek(Duration(milliseconds: val.round()));
-                      }
-                    : null,
-              ),
-            ),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Text(formatDuration(displayedPosition), style: timeStyle),
-                Text(
-                  totalMs > 0 ? formatDuration(widget.duration) : '--:--',
-                  style: Theme.of(context).textTheme.labelMedium
-                      ?.merge(NyroTheme.tabularStyle)
-                      .copyWith(color: tokens.inkMuted),
-                ),
-              ],
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _FlushSliderTrackShape extends RoundedRectSliderTrackShape {
-  const _FlushSliderTrackShape();
-
-  @override
-  Rect getPreferredRect({
-    required RenderBox parentBox,
-    Offset offset = Offset.zero,
-    required SliderThemeData sliderTheme,
-    bool isEnabled = false,
-    bool isDiscrete = false,
-  }) {
-    final trackHeight = sliderTheme.trackHeight ?? 3.5;
-    final trackTop = offset.dy + (parentBox.size.height - trackHeight) / 2;
-    return Rect.fromLTWH(
-      offset.dx,
-      trackTop,
-      parentBox.size.width,
-      trackHeight,
-    );
-  }
-}
-
-class _SpeedPickerSheet extends StatefulWidget {
-  const _SpeedPickerSheet({
-    required this.initialSpeed,
-    required this.onChanged,
-  });
-
-  final double initialSpeed;
-  final Future<void> Function(double speed) onChanged;
-
-  @override
-  State<_SpeedPickerSheet> createState() => _SpeedPickerSheetState();
-}
-
-class _SpeedPickerSheetState extends State<_SpeedPickerSheet> {
-  late double _speed;
-
-  @override
-  void initState() {
-    super.initState();
-    _speed = AppConstants.normalizePlaybackSpeed(widget.initialSpeed);
-  }
-
-  void _updateSpeed(double value) {
-    final snapped = AppConstants.normalizePlaybackSpeed(value);
-    setState(() => _speed = snapped);
-    widget.onChanged(snapped);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final tokens = context.nyro;
-    final textTheme = Theme.of(context).textTheme;
-    return SafeArea(
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.fromLTRB(
-          NyroSpacing.lg,
-          NyroSpacing.xxs,
-          NyroSpacing.lg,
-          NyroSpacing.lg,
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Expanded(
-                  child: Text('Playback speed', style: textTheme.titleLarge),
-                ),
-                TextButton(
-                  onPressed: () =>
-                      _updateSpeed(AppConstants.defaultPlaybackSpeed),
-                  child: const Text('Reset 1.0x'),
-                ),
-              ],
-            ),
-            const SizedBox(height: NyroSpacing.xs),
-            Center(
-              child: Text(
-                formatSpeed(_speed),
-                style: textTheme.headlineLarge
-                    ?.merge(NyroTheme.displayTabularStyle)
-                    .copyWith(color: tokens.accentSoft),
-              ),
-            ),
-            Slider(
-              value: _speed.clamp(
-                AppConstants.minPlaybackSpeed,
-                AppConstants.maxPlaybackSpeed,
-              ),
-              min: AppConstants.minPlaybackSpeed,
-              max: AppConstants.maxPlaybackSpeed,
-              divisions: AppConstants.speedPresets.length - 1,
-              onChanged: _updateSpeed,
-            ),
-            const SizedBox(height: NyroSpacing.xs),
-            Wrap(
-              spacing: NyroSpacing.xs,
-              runSpacing: NyroSpacing.xs,
-              children: [
-                for (final preset in AppConstants.speedPresets)
-                  ChoiceChip(
-                    label: Text(
-                      formatSpeed(preset),
-                      style: NyroTheme.tabularStyle,
-                    ),
-                    selected: (_speed - preset).abs() < 0.01,
-                    onSelected: (_) => _updateSpeed(preset),
-                  ),
-              ],
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _PlaybackErrorBanner extends StatelessWidget {
-  const _PlaybackErrorBanner({
-    required this.message,
-    required this.canSkipNext,
-    required this.onRetry,
-    required this.onNext,
-    required this.onDismiss,
-  });
-
-  final String message;
-  final bool canSkipNext;
-  final VoidCallback onRetry;
-  final VoidCallback onNext;
-  final VoidCallback onDismiss;
-
-  @override
-  Widget build(BuildContext context) {
-    final tokens = context.nyro;
-    return Container(
-      padding: const EdgeInsetsDirectional.fromSTEB(
-        NyroSpacing.sm,
-        NyroSpacing.xs,
-        NyroSpacing.xxs,
-        NyroSpacing.xs,
-      ),
-      decoration: BoxDecoration(
-        color: tokens.errorTint,
-        borderRadius: BorderRadius.circular(tokens.radiusMd),
-        border: Border.all(color: tokens.error.withValues(alpha: 0.45)),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Icon(Icons.error_outline_rounded, size: 18, color: tokens.error),
-              const SizedBox(width: NyroSpacing.xs),
-              Expanded(
-                child: Text(
-                  message,
-                  style: Theme.of(context).textTheme.bodySmall
-                      ?.copyWith(color: tokens.inkPrimary),
-                ),
-              ),
-              IconButton(
-                tooltip: 'Dismiss error',
-                constraints: const BoxConstraints(
-                  minWidth: NyroLayout.compactTouchTarget,
-                  minHeight: NyroLayout.compactTouchTarget,
-                ),
-                padding: EdgeInsets.zero,
-                onPressed: onDismiss,
-                icon: Icon(
-                  Icons.close_rounded,
-                  size: 18,
-                  color: tokens.inkSecondary,
-                ),
-              ),
-            ],
-          ),
-          Row(
-            children: [
-              TextButton(onPressed: onRetry, child: const Text('Retry')),
-              if (canSkipNext)
-                TextButton(onPressed: onNext, child: const Text('Skip next')),
-            ],
-          ),
-        ],
       ),
     );
   }

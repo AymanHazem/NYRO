@@ -14,11 +14,13 @@ import io.flutter.plugin.common.MethodChannel
 
 class AudioPermissionHandler(private val appContext: Context) {
     companion object {
-        const val REQUEST_CODE_AUDIO_PERMISSION = 4109
-        const val REQUEST_CODE_NOTIFICATION_PERMISSION = 4110
         private const val PREFS_NAME = "nyro_permissions"
         private const val KEY_HAS_REQUESTED = "has_requested_audio_permission"
         private const val KEY_HAS_REQUESTED_NOTIFICATIONS = "has_requested_notification_permission"
+    }
+
+    private val prefs by lazy {
+        appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     }
 
     private var pendingResult: MethodChannel.Result? = null
@@ -34,17 +36,11 @@ class AudioPermissionHandler(private val appContext: Context) {
 
     fun getStatus(activity: Activity?): String {
         val permission = requiredPermission()
-        val granted = ContextCompat.checkSelfPermission(
-            appContext,
-            permission,
-        ) == PackageManager.PERMISSION_GRANTED
-        if (granted) {
+        if (isGranted(permission)) {
             return "granted"
         }
 
-        val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val hasRequestedBefore = prefs.getBoolean(KEY_HAS_REQUESTED, false)
-        if (!hasRequestedBefore) {
+        if (!prefs.getBoolean(KEY_HAS_REQUESTED, false)) {
             return "notDetermined"
         }
 
@@ -59,9 +55,7 @@ class AudioPermissionHandler(private val appContext: Context) {
 
     fun requestPermission(activity: Activity?, result: MethodChannel.Result) {
         val permission = requiredPermission()
-        if (ContextCompat.checkSelfPermission(appContext, permission) ==
-            PackageManager.PERMISSION_GRANTED
-        ) {
+        if (isGranted(permission)) {
             result.success("granted")
             return
         }
@@ -80,14 +74,10 @@ class AudioPermissionHandler(private val appContext: Context) {
             return
         }
 
-        val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val permissionsToRequest = mutableListOf(permission)
         val shouldRequestNotifications =
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                ContextCompat.checkSelfPermission(
-                    appContext,
-                    Manifest.permission.POST_NOTIFICATIONS,
-                ) != PackageManager.PERMISSION_GRANTED
+                !isGranted(Manifest.permission.POST_NOTIFICATIONS)
         if (shouldRequestNotifications) {
             permissionsToRequest.add(Manifest.permission.POST_NOTIFICATIONS)
         }
@@ -104,7 +94,7 @@ class AudioPermissionHandler(private val appContext: Context) {
         ActivityCompat.requestPermissions(
             activity,
             permissionsToRequest.toTypedArray(),
-            REQUEST_CODE_AUDIO_PERMISSION,
+            RequestCodes.AUDIO_PERMISSION,
         )
     }
 
@@ -118,16 +108,11 @@ class AudioPermissionHandler(private val appContext: Context) {
             return
         }
 
-        if (ContextCompat.checkSelfPermission(
-                appContext,
-                Manifest.permission.POST_NOTIFICATIONS,
-            ) == PackageManager.PERMISSION_GRANTED
-        ) {
+        if (isGranted(Manifest.permission.POST_NOTIFICATIONS)) {
             result.success(true)
             return
         }
 
-        val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         if (onlyIfNotAskedBefore && prefs.getBoolean(KEY_HAS_REQUESTED_NOTIFICATIONS, false)) {
             result.success(false)
             return
@@ -143,40 +128,43 @@ class AudioPermissionHandler(private val appContext: Context) {
         ActivityCompat.requestPermissions(
             activity,
             arrayOf(Manifest.permission.POST_NOTIFICATIONS),
-            REQUEST_CODE_NOTIFICATION_PERMISSION,
+            RequestCodes.NOTIFICATION_PERMISSION,
         )
     }
 
     fun onRequestPermissionsResult(
         activity: Activity?,
         requestCode: Int,
+        permissions: Array<out String>,
         grantResults: IntArray,
     ): Boolean {
-        if (requestCode == REQUEST_CODE_NOTIFICATION_PERMISSION) {
-            val callback = pendingNotificationResult ?: return true
-            pendingNotificationResult = null
-            val granted = grantResults.isNotEmpty() &&
-                grantResults[0] == PackageManager.PERMISSION_GRANTED
-            callback.success(granted)
-            return true
+        when (requestCode) {
+            RequestCodes.NOTIFICATION_PERMISSION -> {
+                val callback = pendingNotificationResult ?: return true
+                pendingNotificationResult = null
+                val granted = isPermissionGrantedInResult(
+                    Manifest.permission.POST_NOTIFICATIONS,
+                    permissions,
+                    grantResults,
+                )
+                callback.success(granted)
+                return true
+            }
+
+            RequestCodes.AUDIO_PERMISSION -> {
+                val callback = pendingResult ?: return true
+                pendingResult = null
+                val granted = isPermissionGrantedInResult(
+                    requiredPermission(),
+                    permissions,
+                    grantResults,
+                )
+                callback.success(if (granted) "granted" else getStatus(activity))
+                return true
+            }
+
+            else -> return false
         }
-
-        if (requestCode != REQUEST_CODE_AUDIO_PERMISSION) {
-            return false
-        }
-
-        val callback = pendingResult ?: return true
-        pendingResult = null
-
-        val granted = grantResults.isNotEmpty() &&
-            grantResults[0] == PackageManager.PERMISSION_GRANTED
-        if (granted) {
-            callback.success("granted")
-            return true
-        }
-
-        callback.success(getStatus(activity))
-        return true
     }
 
     fun openAppSettings(): Boolean {
@@ -190,5 +178,29 @@ class AudioPermissionHandler(private val appContext: Context) {
         } catch (_: Exception) {
             false
         }
+    }
+
+    fun dispose() {
+        pendingResult = null
+        pendingNotificationResult = null
+    }
+
+    private fun isGranted(permission: String): Boolean {
+        return ContextCompat.checkSelfPermission(
+            appContext,
+            permission,
+        ) == PackageManager.PERMISSION_GRANTED
+    }
+
+    private fun isPermissionGrantedInResult(
+        target: String,
+        permissions: Array<out String>,
+        grantResults: IntArray,
+    ): Boolean {
+        val idx = permissions.indexOf(target)
+        if (idx in grantResults.indices) {
+            return grantResults[idx] == PackageManager.PERMISSION_GRANTED
+        }
+        return grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED
     }
 }

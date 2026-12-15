@@ -4,9 +4,8 @@ import '../../core/theme/nyro_tokens.dart';
 
 enum NyroTransportGlyph { play, pause, previous, next }
 
-/// Crisp, slender, optically centered geometric transport glyph for NYRO.
-class NyroTransportIcon extends StatelessWidget {
-  const NyroTransportIcon({
+class _NyroTransportIcon extends StatelessWidget {
+  const _NyroTransportIcon({
     super.key,
     required this.glyph,
     required this.size,
@@ -72,54 +71,48 @@ class _NyroTransportIconPainter extends CustomPainter {
 
       case NyroTransportGlyph.play:
         // Optically nudge right so triangle weight centers visually.
-        final path = _roundedTrianglePath(
-          a: Offset(w * 0.22, h * 0.14),
-          b: Offset(w * 0.86, h * 0.50),
-          c: Offset(w * 0.22, h * 0.86),
-          cornerRadius: w * 0.12,
+        canvas.drawPath(
+          _roundedTrianglePath(
+            a: Offset(w * 0.22, h * 0.14),
+            b: Offset(w * 0.86, h * 0.50),
+            c: Offset(w * 0.22, h * 0.86),
+            cornerRadius: w * 0.12,
+          ),
+          paint,
         );
-        canvas.drawPath(path, paint);
 
       case NyroTransportGlyph.next:
-        final barW = w * 0.13;
-        final barH = h * 0.68;
-        final barTop = (h - barH) / 2;
-        final barX = w * 0.76;
-        canvas.drawRRect(
-          RRect.fromRectAndRadius(
-            Rect.fromLTWH(barX, barTop, barW, barH),
-            Radius.circular(barW / 2),
-          ),
-          paint,
-        );
-        final path = _roundedTrianglePath(
-          a: Offset(w * 0.14, h * 0.18),
-          b: Offset(w * 0.70, h * 0.50),
-          c: Offset(w * 0.14, h * 0.82),
-          cornerRadius: w * 0.10,
-        );
-        canvas.drawPath(path, paint);
+        _drawSkipForward(canvas, w, h, paint);
 
       case NyroTransportGlyph.previous:
-        final barW = w * 0.13;
-        final barH = h * 0.68;
-        final barTop = (h - barH) / 2;
-        final barX = w * 0.11;
-        canvas.drawRRect(
-          RRect.fromRectAndRadius(
-            Rect.fromLTWH(barX, barTop, barW, barH),
-            Radius.circular(barW / 2),
-          ),
-          paint,
-        );
-        final path = _roundedTrianglePath(
-          a: Offset(w * 0.86, h * 0.18),
-          b: Offset(w * 0.30, h * 0.50),
-          c: Offset(w * 0.86, h * 0.82),
-          cornerRadius: w * 0.10,
-        );
-        canvas.drawPath(path, paint);
+        canvas.save();
+        canvas.translate(w, 0);
+        canvas.scale(-1, 1);
+        _drawSkipForward(canvas, w, h, paint);
+        canvas.restore();
     }
+  }
+
+  void _drawSkipForward(Canvas canvas, double w, double h, Paint paint) {
+    final barW = w * 0.13;
+    final barH = h * 0.68;
+    final barTop = (h - barH) / 2;
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        Rect.fromLTWH(w * 0.76, barTop, barW, barH),
+        Radius.circular(barW / 2),
+      ),
+      paint,
+    );
+    canvas.drawPath(
+      _roundedTrianglePath(
+        a: Offset(w * 0.14, h * 0.18),
+        b: Offset(w * 0.70, h * 0.50),
+        c: Offset(w * 0.14, h * 0.82),
+        cornerRadius: w * 0.10,
+      ),
+      paint,
+    );
   }
 
   Path _roundedTrianglePath({
@@ -160,9 +153,88 @@ class _NyroTransportIconPainter extends CustomPainter {
   }
 }
 
-/// Tactile morphing Play/Pause control for NYRO's full player.
-/// Morphs between crisp circular (playing) and sculpted squircle (paused).
-class NyroPlayPauseButton extends StatefulWidget {
+/// Shared tactile press shell for transport buttons (Play/Pause, Skip, Mini).
+class _NyroTransportButtonShell extends StatefulWidget {
+  const _NyroTransportButtonShell({
+    required this.tooltip,
+    required this.onPressed,
+    required this.pressedScale,
+    required this.builder,
+    this.touchSize,
+  });
+
+  final String tooltip;
+  final VoidCallback? onPressed;
+  final double pressedScale;
+  final double? touchSize;
+  final Widget Function(
+    BuildContext context,
+    bool pressed,
+    bool disableAnimations,
+  )
+  builder;
+
+  @override
+  State<_NyroTransportButtonShell> createState() =>
+      _NyroTransportButtonShellState();
+}
+
+class _NyroTransportButtonShellState extends State<_NyroTransportButtonShell> {
+  bool _pressed = false;
+
+  @override
+  void didUpdateWidget(covariant _NyroTransportButtonShell oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.onPressed == null && _pressed) {
+      _pressed = false;
+    }
+  }
+
+  void _setPressed(bool value) {
+    if (_pressed == value) return;
+    setState(() => _pressed = value);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final disableAnimations = MediaQuery.disableAnimationsOf(context);
+    final enabled = widget.onPressed != null;
+
+    Widget content = AnimatedScale(
+      scale: _pressed && !disableAnimations ? widget.pressedScale : 1.0,
+      duration: disableAnimations ? Duration.zero : NyroDurations.fast,
+      curve: NyroMotion.snappy,
+      child: widget.builder(context, _pressed, disableAnimations),
+    );
+
+    if (widget.touchSize != null) {
+      content = SizedBox(
+        width: widget.touchSize,
+        height: widget.touchSize,
+        child: Center(child: content),
+      );
+    }
+
+    return Tooltip(
+      message: widget.tooltip,
+      child: Semantics(
+        button: true,
+        enabled: enabled,
+        label: widget.tooltip,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTapDown: enabled ? (_) => _setPressed(true) : null,
+          onTapCancel: enabled ? () => _setPressed(false) : null,
+          onTapUp: enabled ? (_) => _setPressed(false) : null,
+          onTap: widget.onPressed,
+          child: content,
+        ),
+      ),
+    );
+  }
+}
+
+class NyroPlayPauseButton extends StatelessWidget {
   const NyroPlayPauseButton({
     super.key,
     required this.isPlaying,
@@ -175,104 +247,75 @@ class NyroPlayPauseButton extends StatefulWidget {
   final VoidCallback onPressed;
 
   @override
-  State<NyroPlayPauseButton> createState() => _NyroPlayPauseButtonState();
-}
-
-class _NyroPlayPauseButtonState extends State<NyroPlayPauseButton> {
-  bool _pressed = false;
-
-  @override
   Widget build(BuildContext context) {
     final tokens = context.nyro;
-    final disableAnimations = MediaQuery.disableAnimationsOf(context);
-    final label = widget.isPlaying ? 'Pause' : 'Play';
-    final borderRadius = BorderRadius.circular(widget.isPlaying ? 32 : 20);
+    final label = isPlaying ? 'Pause' : 'Play';
 
-    return Tooltip(
-      message: label,
-      child: Semantics(
-        button: true,
-        label: label,
-        child: FocusableActionDetector(
-          child: GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTapDown: (_) => setState(() => _pressed = true),
-            onTapCancel: () => setState(() => _pressed = false),
-            onTapUp: (_) => setState(() => _pressed = false),
-            onTap: widget.onPressed,
-            child: AnimatedScale(
-              scale: _pressed && !disableAnimations ? 0.92 : 1.0,
-              duration: disableAnimations ? Duration.zero : NyroDurations.fast,
-              curve: NyroMotion.snappy,
-              child: AnimatedContainer(
-                duration: disableAnimations
-                    ? Duration.zero
-                    : NyroDurations.normal,
-                curve: NyroMotion.snappy,
-                width: 64,
-                height: 64,
-                decoration: BoxDecoration(
-                  color: tokens.inkPrimary,
-                  borderRadius: borderRadius,
-                  boxShadow: [
-                    const BoxShadow(
-                      color: Color(0x73000000),
-                      blurRadius: 20,
-                      offset: Offset(0, 10),
-                    ),
-                    BoxShadow(
-                      color: tokens.accentStrong.withValues(
-                        alpha: widget.isPlaying ? 0.20 : 0.08,
-                      ),
-                      blurRadius: widget.isPlaying ? 26 : 14,
-                      offset: const Offset(0, 4),
-                    ),
-                  ],
-                ),
-                child: Center(
-                  child: widget.isBuffering
-                      ? SizedBox(
-                          width: 20,
-                          height: 20,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2.2,
-                            color: tokens.canvas,
-                          ),
-                        )
-                      : AnimatedSwitcher(
-                          duration: disableAnimations
-                              ? Duration.zero
-                              : NyroDurations.fast,
-                          switchInCurve: NyroMotion.snappy,
-                          switchOutCurve: NyroMotion.exit,
-                          transitionBuilder: (child, anim) => ScaleTransition(
-                            scale: Tween<double>(
-                              begin: 0.82,
-                              end: 1.0,
-                            ).animate(anim),
-                            child: FadeTransition(opacity: anim, child: child),
-                          ),
-                          child: NyroTransportIcon(
-                            key: ValueKey(widget.isPlaying),
-                            glyph: widget.isPlaying
-                                ? NyroTransportGlyph.pause
-                                : NyroTransportGlyph.play,
-                            size: 21,
-                            color: tokens.canvas,
-                          ),
-                        ),
-                ),
+    return _NyroTransportButtonShell(
+      tooltip: label,
+      onPressed: onPressed,
+      pressedScale: 0.92,
+      builder: (context, pressed, disableAnimations) {
+        return AnimatedContainer(
+          duration: disableAnimations ? Duration.zero : NyroDurations.normal,
+          curve: NyroMotion.snappy,
+          width: 64,
+          height: 64,
+          decoration: BoxDecoration(
+            color: tokens.inkPrimary,
+            borderRadius: BorderRadius.circular(isPlaying ? 32 : 20),
+            boxShadow: [
+              const BoxShadow(
+                color: Color(0x73000000),
+                blurRadius: 20,
+                offset: Offset(0, 10),
               ),
-            ),
+              BoxShadow(
+                color: tokens.accentStrong.withValues(
+                  alpha: isPlaying ? 0.20 : 0.08,
+                ),
+                blurRadius: isPlaying ? 26 : 14,
+                offset: const Offset(0, 4),
+              ),
+            ],
           ),
-        ),
-      ),
+          child: Center(
+            child: isBuffering
+                ? SizedBox(
+                    width: 20,
+                    height: 20,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2.2,
+                      color: tokens.canvas,
+                    ),
+                  )
+                : AnimatedSwitcher(
+                    duration: disableAnimations
+                        ? Duration.zero
+                        : NyroDurations.fast,
+                    switchInCurve: NyroMotion.snappy,
+                    switchOutCurve: NyroMotion.exit,
+                    transitionBuilder: (child, anim) => ScaleTransition(
+                      scale: Tween<double>(begin: 0.82, end: 1.0).animate(anim),
+                      child: FadeTransition(opacity: anim, child: child),
+                    ),
+                    child: _NyroTransportIcon(
+                      key: ValueKey(isPlaying),
+                      glyph: isPlaying
+                          ? NyroTransportGlyph.pause
+                          : NyroTransportGlyph.play,
+                      size: 21,
+                      color: tokens.canvas,
+                    ),
+                  ),
+          ),
+        );
+      },
     );
   }
 }
 
-/// Sculpted obsidian Previous/Next control for NYRO's full player.
-class NyroSkipButton extends StatefulWidget {
+class NyroSkipButton extends StatelessWidget {
   const NyroSkipButton({
     super.key,
     required this.glyph,
@@ -285,82 +328,49 @@ class NyroSkipButton extends StatefulWidget {
   final VoidCallback? onPressed;
 
   @override
-  State<NyroSkipButton> createState() => _NyroSkipButtonState();
-}
-
-class _NyroSkipButtonState extends State<NyroSkipButton> {
-  bool _pressed = false;
-
-  @override
   Widget build(BuildContext context) {
     final tokens = context.nyro;
-    final disableAnimations = MediaQuery.disableAnimationsOf(context);
-    final enabled = widget.onPressed != null;
+    final enabled = onPressed != null;
 
-    return Tooltip(
-      message: widget.tooltip,
-      child: Semantics(
-        button: true,
-        enabled: enabled,
-        label: widget.tooltip,
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTapDown: enabled ? (_) => setState(() => _pressed = true) : null,
-          onTapCancel: enabled ? () => setState(() => _pressed = false) : null,
-          onTapUp: enabled ? (_) => setState(() => _pressed = false) : null,
-          onTap: widget.onPressed,
-          child: SizedBox(
-            width: 52,
-            height: 52,
-            child: Center(
-              child: AnimatedScale(
-                scale: _pressed && !disableAnimations ? 0.90 : 1.0,
-                duration: disableAnimations
-                    ? Duration.zero
-                    : NyroDurations.fast,
-                curve: NyroMotion.snappy,
-                child: AnimatedContainer(
-                  duration: disableAnimations
-                      ? Duration.zero
-                      : NyroDurations.fast,
-                  curve: NyroMotion.snappy,
-                  width: 46,
-                  height: 46,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: _pressed
-                        ? tokens.deckPressed
-                        : tokens.deckElevated.withValues(
-                            alpha: enabled ? 0.92 : 0.42,
-                          ),
-                    border: Border.all(
-                      color: enabled
-                          ? tokens.hairlineStrong
-                          : tokens.hairline.withValues(alpha: 0.45),
-                    ),
-                  ),
-                  child: Center(
-                    child: NyroTransportIcon(
-                      glyph: widget.glyph,
-                      size: 17,
-                      color: enabled
-                          ? tokens.inkPrimary
-                          : tokens.inkMuted.withValues(alpha: 0.55),
-                    ),
-                  ),
-                ),
-              ),
+    return _NyroTransportButtonShell(
+      tooltip: tooltip,
+      onPressed: onPressed,
+      pressedScale: 0.90,
+      touchSize: 52,
+      builder: (context, pressed, disableAnimations) {
+        return AnimatedContainer(
+          duration: disableAnimations ? Duration.zero : NyroDurations.fast,
+          curve: NyroMotion.snappy,
+          width: 46,
+          height: 46,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            color: pressed
+                ? tokens.deckPressed
+                : tokens.deckElevated.withValues(alpha: enabled ? 0.92 : 0.42),
+            border: Border.all(
+              color: enabled
+                  ? tokens.hairlineStrong
+                  : tokens.hairline.withValues(alpha: 0.45),
             ),
           ),
-        ),
-      ),
+          child: Center(
+            child: _NyroTransportIcon(
+              glyph: glyph,
+              size: 17,
+              color: enabled
+                  ? tokens.inkPrimary
+                  : tokens.inkMuted.withValues(alpha: 0.55),
+            ),
+          ),
+        );
+      },
     );
   }
 }
 
-/// Compact transport button used in NYRO's MiniPlayer.
-/// Enforces a minimum 44x44dp touch target while keeping a sleek 36x36 visual cap.
-class NyroMiniTransportButton extends StatefulWidget {
+/// Compact transport button for MiniPlayer (44x44dp touch target, 36x36 visual).
+class NyroMiniTransportButton extends StatelessWidget {
   const NyroMiniTransportButton({
     super.key,
     required this.glyph,
@@ -377,88 +387,48 @@ class NyroMiniTransportButton extends StatefulWidget {
   final bool isBuffering;
 
   @override
-  State<NyroMiniTransportButton> createState() =>
-      _NyroMiniTransportButtonState();
-}
-
-class _NyroMiniTransportButtonState extends State<NyroMiniTransportButton> {
-  bool _pressed = false;
-
-  @override
   Widget build(BuildContext context) {
     final tokens = context.nyro;
-    final disableAnimations = MediaQuery.disableAnimationsOf(context);
-    final enabled = widget.onPressed != null;
-    final fg = widget.filled
+    final enabled = onPressed != null;
+    final fg = filled
         ? tokens.canvas
         : (enabled
               ? tokens.inkPrimary
               : tokens.inkMuted.withValues(alpha: 0.55));
 
-    return Tooltip(
-      message: widget.tooltip,
-      child: Semantics(
-        button: true,
-        enabled: enabled,
-        label: widget.tooltip,
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTapDown: enabled ? (_) => setState(() => _pressed = true) : null,
-          onTapCancel: enabled ? () => setState(() => _pressed = false) : null,
-          onTapUp: enabled ? (_) => setState(() => _pressed = false) : null,
-          onTap: widget.onPressed,
-          child: SizedBox(
-            width: NyroLayout.compactTouchTarget,
-            height: NyroLayout.compactTouchTarget,
-            child: Center(
-              child: AnimatedScale(
-                scale: _pressed && !disableAnimations ? 0.90 : 1.0,
-                duration: disableAnimations
-                    ? Duration.zero
-                    : NyroDurations.fast,
-                curve: NyroMotion.snappy,
-                child: AnimatedContainer(
-                  duration: disableAnimations
-                      ? Duration.zero
-                      : NyroDurations.fast,
-                  curve: NyroMotion.snappy,
-                  width: 36,
-                  height: 36,
-                  decoration: BoxDecoration(
-                    color: widget.filled
-                        ? tokens.inkPrimary
-                        : (_pressed
-                              ? tokens.deckPressed
-                              : tokens.surfaceHighlight),
-                    borderRadius: BorderRadius.circular(
-                      widget.filled ? 12 : 11,
-                    ),
-                    border: widget.filled
-                        ? null
-                        : Border.all(color: tokens.hairline),
-                  ),
-                  child: Center(
-                    child: widget.isBuffering
-                        ? SizedBox(
-                            width: 14,
-                            height: 14,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2,
-                              color: fg,
-                            ),
-                          )
-                        : NyroTransportIcon(
-                            glyph: widget.glyph,
-                            size: widget.filled ? 13 : 14,
-                            color: fg,
-                          ),
-                  ),
-                ),
-              ),
-            ),
+    return _NyroTransportButtonShell(
+      tooltip: tooltip,
+      onPressed: onPressed,
+      pressedScale: 0.90,
+      touchSize: NyroLayout.compactTouchTarget,
+      builder: (context, pressed, disableAnimations) {
+        return AnimatedContainer(
+          duration: disableAnimations ? Duration.zero : NyroDurations.fast,
+          curve: NyroMotion.snappy,
+          width: 36,
+          height: 36,
+          decoration: BoxDecoration(
+            color: filled
+                ? tokens.inkPrimary
+                : (pressed ? tokens.deckPressed : tokens.surfaceHighlight),
+            borderRadius: BorderRadius.circular(filled ? 12 : 11),
+            border: filled ? null : Border.all(color: tokens.hairline),
           ),
-        ),
-      ),
+          child: Center(
+            child: isBuffering
+                ? SizedBox(
+                    width: 14,
+                    height: 14,
+                    child: CircularProgressIndicator(strokeWidth: 2, color: fg),
+                  )
+                : _NyroTransportIcon(
+                    glyph: glyph,
+                    size: filled ? 13 : 14,
+                    color: fg,
+                  ),
+          ),
+        );
+      },
     );
   }
 }

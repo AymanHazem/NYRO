@@ -43,7 +43,7 @@ class ScanProgressState {
 /// Serializes MediaStore scanning, pagination, batch upserts, and reconciliation.
 ///
 /// Never marks existing tracks unavailable unless the full enumeration across
-/// all volumes completes cleanly without error or permission revocation.
+/// all volumes completes cleanly without error, disposal, or permission revocation.
 class ScanCoordinator {
   ScanCoordinator({
     required this._mediaStoreClient,
@@ -59,6 +59,7 @@ class ScanCoordinator {
 
   Future<ScanProgressState>? _activeScan;
   bool _pendingFollowUp = false;
+  bool _pendingFollowUpRequiresPrompt = false;
   StreamSubscription<void>? _observerSub;
   Timer? _debounceTimer;
   bool _disposed = false;
@@ -87,6 +88,9 @@ class ScanCoordinator {
     if (_disposed) return _currentState;
     if (_activeScan != null) {
       _pendingFollowUp = true;
+      if (!silentIfNoPermission) {
+        _pendingFollowUpRequiresPrompt = true;
+      }
       return _activeScan!;
     }
 
@@ -97,8 +101,10 @@ class ScanCoordinator {
     } finally {
       _activeScan = null;
       if (_pendingFollowUp && !_disposed) {
+        final followUpSilent = !_pendingFollowUpRequiresPrompt;
         _pendingFollowUp = false;
-        unawaited(scanLibrary(silentIfNoPermission: true));
+        _pendingFollowUpRequiresPrompt = false;
+        unawaited(scanLibrary(silentIfNoPermission: followUpSilent));
       }
     }
   }
@@ -108,6 +114,7 @@ class ScanCoordinator {
   }) async {
     try {
       final permission = await _mediaStoreClient.getAudioPermissionStatus();
+      if (_disposed) return _currentState;
       if (!permission.isGranted) {
         if (!silentIfNoPermission) {
           _emit(
@@ -138,32 +145,19 @@ class ScanCoordinator {
         var hasMore = true;
 
         while (hasMore) {
+          if (_disposed) return _currentState;
+
           final page = await _mediaStoreClient.getAudioTracksPage(
             volumeName: volumeName,
             afterId: afterId,
             limit: AppConstants.mediaStorePageSize,
           );
+          if (_disposed) return _currentState;
 
           if (page.items.isNotEmpty) {
-            final inputs = page.items
-                .map(
-                  (dto) => UpsertTrackInput(
-                    volumeName: dto.volumeName,
-                    mediaStoreId: dto.mediaStoreId,
-                    contentUri: dto.contentUri,
-                    title: dto.title,
-                    artist: dto.artist,
-                    album: dto.album,
-                    durationMs: dto.durationMs,
-                    mimeType: dto.mimeType,
-                    sizeBytes: dto.sizeBytes,
-                    dateAddedSeconds: dto.dateAddedSeconds,
-                    dateModifiedSeconds: dto.dateModifiedSeconds,
-                    albumId: dto.albumId,
-                    relativePath: dto.relativePath,
-                  ),
-                )
-                .toList();
+            final inputs = [
+              for (final dto in page.items) _dtoToUpsertInput(dto),
+            ];
 
             final upsertedIds = await _libraryRepository.upsertScannedBatch(
               inputs,
@@ -189,6 +183,8 @@ class ScanCoordinator {
           hasMore = page.hasMore;
         }
       }
+
+      if (_disposed) return _currentState;
 
       // Only reconcile unavailable tracks after EVERY volume and page succeeded.
       final nowMs = DateTime.now().millisecondsSinceEpoch;
@@ -230,6 +226,24 @@ class ScanCoordinator {
       );
       return _currentState;
     }
+  }
+
+  static UpsertTrackInput _dtoToUpsertInput(MediaStoreTrackDto dto) {
+    return UpsertTrackInput(
+      volumeName: dto.volumeName,
+      mediaStoreId: dto.mediaStoreId,
+      contentUri: dto.contentUri,
+      title: dto.title,
+      artist: dto.artist,
+      album: dto.album,
+      durationMs: dto.durationMs,
+      mimeType: dto.mimeType,
+      sizeBytes: dto.sizeBytes,
+      dateAddedSeconds: dto.dateAddedSeconds,
+      dateModifiedSeconds: dto.dateModifiedSeconds,
+      albumId: dto.albumId,
+      relativePath: dto.relativePath,
+    );
   }
 
   void _emit(ScanProgressState next) {

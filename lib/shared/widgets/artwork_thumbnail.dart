@@ -6,6 +6,8 @@ import 'package:material_ui/material_ui.dart';
 import '../../app/providers.dart';
 import '../../core/theme/nyro_tokens.dart';
 
+typedef _ArtRequestKey = (String uri, int? albumId, int decodeSize);
+
 /// Lazily loads a bounded local album thumbnail from Android MediaStore,
 /// hydrating synchronously from the LRU cache on frame 0 to prevent list
 /// flicker and unnecessary rebuilds during fast scrolling.
@@ -17,7 +19,7 @@ class ArtworkThumbnail extends ConsumerStatefulWidget {
     super.key,
     required this.contentUri,
     this.albumId,
-    this.size = 48,
+    this.size = NyroLayout.trackArtworkSize,
     this.borderRadius = NyroRadius.sm,
     this.decodeSize = 192,
     this.isActive = false,
@@ -36,7 +38,7 @@ class ArtworkThumbnail extends ConsumerStatefulWidget {
 
 class _ArtworkThumbnailState extends ConsumerState<ArtworkThumbnail> {
   Uint8List? _bytes;
-  String? _loadedKey;
+  _ArtRequestKey? _loadedKey;
 
   @override
   void initState() {
@@ -68,14 +70,17 @@ class _ArtworkThumbnailState extends ConsumerState<ArtworkThumbnail> {
       return;
     }
 
-    final key = '${widget.albumId ?? uri}::${widget.decodeSize}';
+    final effectiveAlbumId = (widget.albumId != null && widget.albumId! > 0)
+        ? widget.albumId
+        : null;
+    final key = (uri, effectiveAlbumId, widget.decodeSize);
     if (_loadedKey == key) return;
     _loadedKey = key;
 
     final client = ref.read(mediaStoreClientProvider);
     final cached = client.peekCachedAlbumArt(
       contentUri: uri,
-      albumId: widget.albumId,
+      albumId: effectiveAlbumId,
       size: widget.decodeSize,
     );
     if (cached != null) {
@@ -90,7 +95,7 @@ class _ArtworkThumbnailState extends ConsumerState<ArtworkThumbnail> {
     client
         .loadAlbumArt(
           contentUri: uri,
-          albumId: widget.albumId,
+          albumId: effectiveAlbumId,
           size: widget.decodeSize,
         )
         .then((bytes) {
@@ -109,6 +114,12 @@ class _ArtworkThumbnailState extends ConsumerState<ArtworkThumbnail> {
       (widget.borderRadius - 1).clamp(0.0, widget.borderRadius),
     );
     final bytes = _bytes;
+
+    final fallback = _FallbackArtwork(
+      size: widget.size,
+      decodeSize: widget.decodeSize,
+      isActive: widget.isActive,
+    );
 
     return Container(
       width: widget.size,
@@ -134,17 +145,9 @@ class _ArtworkThumbnailState extends ConsumerState<ArtworkThumbnail> {
                 gaplessPlayback: true,
                 cacheWidth: widget.decodeSize,
                 cacheHeight: widget.decodeSize,
-                errorBuilder: (_, _, _) => _FallbackArtwork(
-                  size: widget.size,
-                  decodeSize: widget.decodeSize,
-                  isActive: widget.isActive,
-                ),
+                errorBuilder: (_, _, _) => fallback,
               )
-            : _FallbackArtwork(
-                size: widget.size,
-                decodeSize: widget.decodeSize,
-                isActive: widget.isActive,
-              ),
+            : fallback,
       ),
     );
   }
@@ -179,8 +182,14 @@ class _FallbackArtwork extends StatelessWidget {
             begin: Alignment.topLeft,
             end: Alignment.bottomRight,
             colors: isActive
-                ? const [Color(0xFF241D3B), Color(0xFF131320)]
-                : const [Color(0xFF1A1B27), Color(0xFF101119)],
+                ? const [
+                    NyroColors.artworkFallbackActiveStart,
+                    NyroColors.artworkFallbackActiveEnd,
+                  ]
+                : const [
+                    NyroColors.artworkFallbackIdleStart,
+                    NyroColors.artworkFallbackIdleEnd,
+                  ],
           ),
         ),
         child: Center(

@@ -1,5 +1,5 @@
-import '../../../core/database/app_database.dart';
 import '../../../core/database/daos/library_dao.dart';
+import '../domain/library_sort_mode.dart';
 import '../domain/track.dart';
 
 class LibraryRepository {
@@ -7,31 +7,30 @@ class LibraryRepository {
 
   final LibraryDao _dao;
 
+  static const String librarySortModePreferenceKey = 'library_sort_mode';
+
   Stream<List<Track>> watchOrderedTracks() {
     return _dao.watchAvailableTracksOrdered().map(
-      (rows) => rows.map(Track.fromRow).toList(),
+      (rows) => [for (final row in rows) Track.fromRow(row)],
     );
   }
 
   Future<List<Track>> getOrderedTracks() async {
     final rows = await _dao.getAvailableTracksOrdered();
-    return rows.map(Track.fromRow).toList();
+    return [for (final row in rows) Track.fromRow(row)];
   }
+
+  Future<bool> hasAnyVisibleTrack() => _dao.hasAnyVisibleTrack();
 
   Stream<List<Track>> watchSearchTracks(String query) {
     return _dao
         .watchSearchTracks(query)
-        .map((rows) => rows.map(Track.fromRow).toList());
+        .map((rows) => [for (final row in rows) Track.fromRow(row)]);
   }
 
   Future<Track?> getTrackById(int id) async {
     final row = await _dao.getTrackById(id);
     return row == null ? null : Track.fromRow(row);
-  }
-
-  Future<List<Track>> getTracksByIds(List<int> ids) async {
-    final rows = await _dao.getTracksByIds(ids);
-    return rows.map(Track.fromRow).toList();
   }
 
   Future<List<int>> upsertScannedBatch(
@@ -55,7 +54,7 @@ class LibraryRepository {
 
   Stream<List<Track>> watchDurationFilteredTracks() {
     return _dao.watchDurationFilteredTracks().map(
-      (rows) => rows.map(Track.fromRow).toList(),
+      (rows) => [for (final row in rows) Track.fromRow(row)],
     );
   }
 
@@ -76,19 +75,17 @@ class LibraryRepository {
     return _dao.deleteTrackPermanently(trackId);
   }
 
-  static const String librarySortModePreferenceKey = 'library_sort_mode';
-
-  Future<String?> getLibrarySortModeName() {
-    return _dao.getPreference(librarySortModePreferenceKey);
+  Future<LibrarySortMode?> getLibrarySortMode() async {
+    final raw = await _dao.getPreference(librarySortModePreferenceKey);
+    return LibrarySortMode.tryParse(raw);
   }
 
-  Future<void> setLibrarySortModeName(String modeName) {
-    return _dao.setPreference(librarySortModePreferenceKey, modeName);
+  Future<void> setLibrarySortMode(LibrarySortMode mode) {
+    return _dao.setPreference(librarySortModePreferenceKey, mode.name);
   }
 
-  Stream<ScanStateRow?> watchScanState() => _dao.watchScanState();
-
-  Future<ScanStateRow?> getScanState() => _dao.getScanState();
-
-  Stream<int> watchAvailableTrackCount() => _dao.watchAvailableTrackCount();
+  Future<bool> hasCompletedInitialScan() async {
+    final state = await _dao.getScanState();
+    return state?.lastSuccessfulScanAtMs != null;
+  }
 }

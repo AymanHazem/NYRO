@@ -14,12 +14,8 @@ import '../../../shared/widgets/artwork_thumbnail.dart';
 import '../../../shared/widgets/nyro_motion.dart';
 import '../../../shared/widgets/nyro_transport_controls.dart';
 
-/// Elevated translucent dark-glass dock showing the active track above the
-/// navigation bar. Uses restrained frosted blur only on this elevated surface.
 class MiniPlayer extends ConsumerWidget {
-  const MiniPlayer({super.key, this.onTapBody});
-
-  final VoidCallback? onTapBody;
+  const MiniPlayer({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -34,14 +30,6 @@ class MiniPlayer extends ConsumerWidget {
     final textTheme = Theme.of(context).textTheme;
     final disableAnimations = MediaQuery.disableAnimationsOf(context);
     final borderRadius = BorderRadius.circular(tokens.radiusLg);
-
-    final artwork = ArtworkThumbnail(
-      contentUri: track.contentUri,
-      albumId: track.albumId,
-      size: 44,
-      borderRadius: tokens.radiusSm,
-      isActive: snapshot.isPlaying,
-    );
 
     final content = DecoratedBox(
       decoration: BoxDecoration(
@@ -60,13 +48,7 @@ class MiniPlayer extends ConsumerWidget {
           Material(
             color: Colors.transparent,
             child: InkWell(
-              onTap: () {
-                if (onTapBody != null) {
-                  onTapBody!();
-                } else {
-                  context.push('/player');
-                }
-              },
+              onTap: () => context.push('/player'),
               splashColor: tokens.accentTint,
               highlightColor: tokens.surfaceHighlight,
               child: Padding(
@@ -78,13 +60,17 @@ class MiniPlayer extends ConsumerWidget {
                 ),
                 child: Row(
                   children: [
-                    onTapBody == null
-                        ? Hero(
-                            tag: nyroActiveArtworkHeroTag,
-                            createRectTween: nyroArtworkHeroRectTween,
-                            child: artwork,
-                          )
-                        : artwork,
+                    Hero(
+                      tag: nyroActiveArtworkHeroTag,
+                      createRectTween: nyroArtworkHeroRectTween,
+                      child: ArtworkThumbnail(
+                        contentUri: track.contentUri,
+                        albumId: track.albumId,
+                        size: 44,
+                        borderRadius: tokens.radiusSm,
+                        isActive: snapshot.isPlaying,
+                      ),
+                    ),
                     const SizedBox(width: NyroSpacing.sm),
                     Expanded(
                       child: Column(
@@ -209,14 +195,11 @@ class _MiniProgressBar extends ConsumerWidget {
     return RepaintBoundary(
       child: Directionality(
         textDirection: TextDirection.ltr,
-        child: SizedBox(
-          height: 2,
-          child: LinearProgressIndicator(
-            value: progress,
-            minHeight: 2,
-            backgroundColor: tokens.hairline,
-            valueColor: AlwaysStoppedAnimation<Color>(tokens.accent),
-          ),
+        child: LinearProgressIndicator(
+          value: progress,
+          minHeight: 2,
+          backgroundColor: tokens.hairline,
+          valueColor: AlwaysStoppedAnimation<Color>(tokens.accent),
         ),
       ),
     );

@@ -655,6 +655,40 @@ void main() {
         expect(find.text('1:00'), findsOneWidget);
         expect(find.text('3:20'), findsOneWidget);
         expect(find.byKey(const ValueKey('seek_scrub_pill')), findsNothing);
+        expect(find.byKey(const ValueKey('seek_jog_rocker')), findsOneWidget);
+
+        // ±10s jog rocker steps forward/backward, accumulates rapid taps, and clamps to bounds.
+        final back10 = find.byTooltip('Back 10 seconds');
+        final forward10 = find.byTooltip('Forward 10 seconds');
+        expect(tester.getSize(back10).width, greaterThanOrEqualTo(48));
+        expect(tester.getSize(back10).height, greaterThanOrEqualTo(44));
+        expect(tester.getSize(forward10).width, greaterThanOrEqualTo(48));
+        expect(tester.getSize(forward10).height, greaterThanOrEqualTo(44));
+
+        await tester.tap(forward10);
+        await tester.tap(forward10);
+        await tester.pumpAndSettle();
+        expect(soughtTo, const Duration(seconds: 80));
+
+        await tester.tap(back10);
+        await tester.pumpAndSettle();
+        expect(soughtTo, const Duration(seconds: 70));
+
+        await harness.playback.seek(const Duration(seconds: 5));
+        await tester.pumpAndSettle();
+        await tester.tap(back10);
+        await tester.pumpAndSettle();
+        expect(soughtTo, Duration.zero);
+
+        await harness.playback.seek(const Duration(seconds: 196));
+        await tester.pumpAndSettle();
+        await tester.tap(forward10);
+        await tester.pumpAndSettle();
+        expect(soughtTo, const Duration(seconds: 200));
+
+        await harness.playback.seek(const Duration(seconds: 60));
+        await tester.pumpAndSettle();
+        soughtTo = null;
 
         // Live position ticks advance phase smoothly and settle cleanly.
         harness.audioEngine.emitPosition(const Duration(milliseconds: 60200));
@@ -686,6 +720,7 @@ void main() {
         setHostState(() => isPlaying = true);
         await tester.pumpAndSettle();
 
+        var disabledSeekCalled = false;
         // Reduced motion and zero duration disable wave motion and slider cleanly.
         await harness.pumpApp(
           tester,
@@ -700,7 +735,9 @@ void main() {
                   trackId: 2,
                   duration: Duration.zero,
                   isPlaying: true,
-                  onSeek: (_) async {},
+                  onSeek: (_) async {
+                    disabledSeekCalled = true;
+                  },
                 ),
               ),
             ),
@@ -709,6 +746,9 @@ void main() {
 
         expect(find.text('--:--'), findsOneWidget);
         expect(tester.widget<Slider>(find.byType(Slider)).onChanged, isNull);
+        await tester.tap(find.byTooltip('Forward 10 seconds'));
+        await tester.pumpAndSettle();
+        expect(disabledSeekCalled, isFalse);
         await harness.drainTimers(tester);
       },
     );

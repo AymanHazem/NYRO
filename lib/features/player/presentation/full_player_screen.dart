@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -106,10 +108,12 @@ class FullPlayerScreen extends ConsumerWidget {
                     172.0,
                     348.0,
                   );
-                  final maxArtByHeight = (constraints.maxHeight * 0.42).clamp(
-                    168.0,
-                    348.0,
-                  );
+                  final maxArtByHeight = math
+                      .min(
+                        constraints.maxHeight * 0.42,
+                        constraints.maxHeight - 384.0,
+                      )
+                      .clamp(156.0, 348.0);
                   final artDimension = maxArtByWidth < maxArtByHeight
                       ? maxArtByWidth
                       : maxArtByHeight;
@@ -433,9 +437,7 @@ class FullPlayerScreen extends ConsumerWidget {
                       height: isCompact ? NyroSpacing.md : NyroSpacing.lg,
                     ),
                     seekSection,
-                    SizedBox(
-                      height: isCompact ? NyroSpacing.sm : NyroSpacing.md,
-                    ),
+                    const SizedBox(height: NyroSpacing.xs),
                     transportRow,
                     SizedBox(
                       height: isCompact ? NyroSpacing.md : NyroSpacing.lg,

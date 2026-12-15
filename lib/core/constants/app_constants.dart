@@ -47,6 +47,7 @@ abstract final class AppConstants {
   }
 
   static const Duration progressPersistInterval = Duration(seconds: 5);
+  static const Duration seekStepDuration = Duration(seconds: 10);
 
   static const String favoritesPlaylistId = 'favorites';
   static const String favoritesPlaylistName = 'Favorites';

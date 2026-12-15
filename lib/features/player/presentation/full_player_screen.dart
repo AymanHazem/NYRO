@@ -21,7 +21,7 @@ import '../../playlists/presentation/playlist_controller.dart';
 import '../domain/playback_context.dart';
 import 'queue_sheet.dart';
 import 'widgets/seek_progress_section.dart';
-import 'widgets/speed_picker_sheet.dart';
+import 'widgets/speed_fader_popover.dart';
 
 class FullPlayerScreen extends ConsumerWidget {
   const FullPlayerScreen({super.key});
@@ -301,30 +301,32 @@ class FullPlayerScreen extends ConsumerWidget {
                               message: 'Playback speed',
                               child: Semantics(
                                 label: 'Playback speed, $speedLabel',
-                                child: TextButton.icon(
-                                  onPressed: () => showSpeedPickerSheet(
-                                    context: context,
-                                    currentSpeed: snapshot.speed,
-                                    onChanged: handler.setPlaybackSpeed,
-                                  ),
-                                  icon: Icon(
-                                    Icons.speed_rounded,
-                                    size: 18,
-                                    color: hasCustomSpeed
-                                        ? tokens.accentSoft
-                                        : tokens.inkSecondary,
-                                  ),
-                                  label: ExcludeSemantics(
-                                    child: Text(
-                                      speedLabel,
-                                      textDirection: TextDirection.ltr,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: NyroTheme.tabularStyle.copyWith(
-                                        fontWeight: FontWeight.w600,
-                                        color: hasCustomSpeed
-                                            ? tokens.accentSoft
-                                            : tokens.inkPrimary,
+                                child: Builder(
+                                  builder: (buttonContext) => TextButton.icon(
+                                    onPressed: () => showSpeedFaderPopover(
+                                      anchorContext: buttonContext,
+                                      currentSpeed: snapshot.speed,
+                                      onChanged: handler.setPlaybackSpeed,
+                                    ),
+                                    icon: Icon(
+                                      Icons.speed_rounded,
+                                      size: 18,
+                                      color: hasCustomSpeed
+                                          ? tokens.accentSoft
+                                          : tokens.inkSecondary,
+                                    ),
+                                    label: ExcludeSemantics(
+                                      child: Text(
+                                        speedLabel,
+                                        textDirection: TextDirection.ltr,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: NyroTheme.tabularStyle.copyWith(
+                                          fontWeight: FontWeight.w600,
+                                          color: hasCustomSpeed
+                                              ? tokens.accentSoft
+                                              : tokens.inkPrimary,
+                                        ),
                                       ),
                                     ),
                                   ),

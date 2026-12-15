@@ -1,6 +1,8 @@
+import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:nyro/core/constants/app_constants.dart';
 import 'package:nyro/core/platform/media_store_channel.dart';
 import 'package:nyro/core/theme/nyro_theme.dart';
 import 'package:nyro/features/library/domain/track.dart';
@@ -181,7 +183,7 @@ void main() {
     );
 
     testWidgets(
-      'speed picker only exposes 1x to 3x in 0.25 steps and resets to 1x on next track',
+      'vertical speed fader only exposes 1x to 3x in 0.25 steps and resets to 1x on next track',
       (tester) async {
         final track1 = sampleTrack(1, title: 'First Song');
         final track2 = sampleTrack(2, title: 'Second Song', durationMs: 220000);
@@ -198,28 +200,72 @@ void main() {
         await tester.tap(find.text('1.0x'));
         await tester.pumpAndSettle();
 
-        for (final label in [
-          '1.0x',
-          '1.25x',
-          '1.5x',
-          '1.75x',
-          '2.0x',
-          '2.25x',
-          '2.5x',
-          '2.75x',
-          '3.0x',
-        ]) {
-          expect(find.widgetWithText(ChoiceChip, label), findsOneWidget);
-        }
-        expect(find.widgetWithText(ChoiceChip, '0.5x'), findsNothing);
-        expect(find.widgetWithText(ChoiceChip, '0.75x'), findsNothing);
+        final popover = find.byKey(const ValueKey('speed_fader_popover'));
+        final slider = find.byKey(const ValueKey('speed_fader_slider'));
+        expect(popover, findsOneWidget);
+        expect(slider, findsOneWidget);
+        expect(find.byType(ChoiceChip), findsNothing);
 
-        await tester.tap(find.widgetWithText(ChoiceChip, '2.0x'));
+        final popoverRect = tester.getRect(popover);
+        expect(popoverRect.height, inInclusiveRange(152.0, 224.0));
+
+        // Semantics increase steps strictly from 1.0x to 3.0x in 0.25 increments.
+        final semanticsHandle = tester.ensureSemantics();
+        final sliderSemantics = find.semantics.byLabel('Playback speed');
+        expect(
+          tester
+              .getSemantics(slider)
+              .getSemanticsData()
+              .hasAction(SemanticsAction.decrease),
+          isFalse,
+        );
+        for (final expected in AppConstants.speedPresets.skip(1)) {
+          tester.semantics.increase(sliderSemantics);
+          await tester.pumpAndSettle();
+          expect(harness.playback.currentSnapshot.speed, expected);
+        }
+        // Exposes no further increase past 3.0x and steps down cleanly.
+        expect(
+          tester
+              .getSemantics(slider)
+              .getSemanticsData()
+              .hasAction(SemanticsAction.increase),
+          isFalse,
+        );
+
+        tester.semantics.decrease(sliderSemantics);
+        await tester.pumpAndSettle();
+        expect(harness.playback.currentSnapshot.speed, 2.75);
+        semanticsHandle.dispose();
+
+        // Tapping the vertical midpoint of the fader selects 2.0x.
+        await tester.tapAt(tester.getCenter(slider));
         await tester.pumpAndSettle();
         expect(harness.playback.currentSnapshot.speed, 2.0);
+        expect(
+          tester
+              .widget<Text>(find.byKey(const ValueKey('speed_fader_readout')))
+              .data,
+          '2.0x',
+        );
 
-        Navigator.of(tester.element(find.text('Playback speed'))).pop();
+        // Dragging downward along the fader clamps cleanly to 1.0x, then upward to 3.0x.
+        final sliderRect = tester.getRect(slider);
+        await tester.dragFrom(sliderRect.center, Offset(0, sliderRect.height));
         await tester.pumpAndSettle();
+        expect(harness.playback.currentSnapshot.speed, 1.0);
+
+        await tester.dragFrom(
+          Offset(sliderRect.center.dx, sliderRect.bottom - 14),
+          Offset(0, -sliderRect.height),
+        );
+        await tester.pumpAndSettle();
+        expect(harness.playback.currentSnapshot.speed, 3.0);
+
+        // Tapping outside dismisses the popover.
+        await tester.tapAt(const Offset(10, 10));
+        await tester.pumpAndSettle();
+        expect(popover, findsNothing);
 
         await tester.ensureVisible(find.byTooltip('Next track'));
         await tester.pumpAndSettle();

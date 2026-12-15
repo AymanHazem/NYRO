@@ -98,6 +98,7 @@ Future<void> showTrackActionsSheet({
                       final message = switch (result) {
                         RingtoneResult.success =>
                           'Set “${track.displayTitle}” as ringtone',
+                        RingtoneResult.cancelled => 'Ringtone not changed.',
                         RingtoneResult.permissionRequired => 'Allow “Modify system settings” for NYRO to set a ringtone.',
                         RingtoneResult.failed =>
                           'Could not set “${track.displayTitle}” as ringtone.',

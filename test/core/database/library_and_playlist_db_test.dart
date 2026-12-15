@@ -420,6 +420,30 @@ void main() {
         expect((await libraryRepo.getOrderedTracks()).length, 3);
       },
     );
+
+    test('skips observer scan when MediaStore change token is unchanged, and rescans when token changes, is null, or scan is manual', () async {
+      fakeClient.changeToken = 'external_primary:v1:10';
+      await coordinator.scanLibrary();
+      expect(fakeClient.pageCallCount, 1);
+
+      // Unchanged token skips observer-triggered scan.
+      await coordinator.scanLibrary(silentIfNoPermission: true);
+      expect(fakeClient.pageCallCount, 1);
+
+      // Manual scan always runs even when token is unchanged.
+      await coordinator.scanLibrary();
+      expect(fakeClient.pageCallCount, 2);
+
+      // Changed token triggers observer scan.
+      fakeClient.changeToken = 'external_primary:v1:11';
+      await coordinator.scanLibrary(silentIfNoPermission: true);
+      expect(fakeClient.pageCallCount, 3);
+
+      // Null token (API <= 29 fallback) always runs observer scan.
+      fakeClient.changeToken = null;
+      await coordinator.scanLibrary(silentIfNoPermission: true);
+      expect(fakeClient.pageCallCount, 4);
+    });
   });
 
   group('Playback state persistence and 10k-track scale check', () {

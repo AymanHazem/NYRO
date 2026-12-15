@@ -26,6 +26,7 @@ class FakeMediaStoreClient implements MediaStoreClient {
   int? failOnPageCall;
   Object? pageError;
   int pageCallCount = 0;
+  String? changeToken;
   bool openedSettings = false;
   bool nextOpenExternalUrlResult = true;
   bool nextShareResult = true;
@@ -78,6 +79,9 @@ class FakeMediaStoreClient implements MediaStoreClient {
     }
     return tracksByVolume.keys.toList()..sort();
   }
+
+  @override
+  Future<String?> getMediaStoreChangeToken() async => changeToken;
 
   @override
   Future<MediaStorePageResult> getAudioTracksPage({

@@ -62,3 +62,8 @@ kotlin {
 flutter {
     source = "../.."
 }
+
+dependencies {
+    implementation("androidx.activity:activity:1.8.1")
+    implementation("androidx.core:core-ktx:1.13.1")
+}

@@ -1,9 +1,9 @@
 package dev.nyro.musicplayer
 
-import android.content.ContentUris
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
 import android.util.Log
@@ -23,11 +23,11 @@ class MediaArtworkLoader(private val context: Context) {
 
     fun loadAlbumArtBytes(
         contentUriString: String,
-        albumId: Long?,
+        @Suppress("UNUSED_PARAMETER") albumId: Long?,
         sizePx: Int,
     ): ByteArray? {
         val targetSize = sizePx.coerceIn(64, 512)
-        val bitmap = loadAlbumArtBitmap(contentUriString, albumId, targetSize) ?: return null
+        val bitmap = loadAlbumArtBitmap(contentUriString, targetSize) ?: return null
         return try {
             compressJpeg(bitmap, quality = 82)
         } finally {
@@ -55,7 +55,7 @@ class MediaArtworkLoader(private val context: Context) {
                 return trackArtFile.absolutePath
             }
 
-            val bitmap = loadAlbumArtBitmap(contentUriString, albumId, targetSize)
+            val bitmap = loadAlbumArtBitmap(contentUriString, targetSize)
             if (bitmap != null) {
                 val squareBytes = try {
                     cropScaleSquareJpeg(bitmap, targetSize)
@@ -78,48 +78,45 @@ class MediaArtworkLoader(private val context: Context) {
 
     private fun loadAlbumArtBitmap(
         contentUriString: String,
-        albumId: Long?,
         targetSize: Int,
     ): Bitmap? {
+        val uri = Uri.parse(contentUriString)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             try {
-                return context.contentResolver.loadThumbnail(
-                    Uri.parse(contentUriString),
+                val thumbnail = context.contentResolver.loadThumbnail(
+                    uri,
                     Size(targetSize, targetSize),
                     null,
                 )
+                if (thumbnail != null) return thumbnail
             } catch (_: Exception) {
-                // Fall through to album art URI lookup if track thumbnail is unavailable.
+                // Fall through to MediaMetadataRetriever when loadThumbnail fails on OEM ROMs.
             }
         }
 
-        if (albumId != null && albumId > 0L) {
+        return loadEmbeddedArtwork(uri, targetSize)
+    }
+
+    private fun loadEmbeddedArtwork(uri: Uri, targetSize: Int): Bitmap? {
+        val retriever = MediaMetadataRetriever()
+        return try {
+            retriever.setDataSource(context, uri)
+            val bytes = retriever.embeddedPicture ?: return null
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+            val decodeOptions = BitmapFactory.Options().apply {
+                inSampleSize = computeSampleSize(bounds.outWidth, bounds.outHeight, targetSize)
+            }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOptions)
+        } catch (_: Exception) {
+            null
+        } finally {
             try {
-                val albumArtBase = Uri.parse("content://media/external/audio/albumart")
-                val albumArtUri = ContentUris.withAppendedId(albumArtBase, albumId)
-
-                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                context.contentResolver.openInputStream(albumArtUri)?.use { stream ->
-                    BitmapFactory.decodeStream(stream, null, bounds)
-                }
-                if (bounds.outWidth > 0 && bounds.outHeight > 0) {
-                    val decodeOptions = BitmapFactory.Options().apply {
-                        inSampleSize = computeSampleSize(
-                            bounds.outWidth,
-                            bounds.outHeight,
-                            targetSize,
-                        )
-                    }
-                    return context.contentResolver.openInputStream(albumArtUri)?.use { stream ->
-                        BitmapFactory.decodeStream(stream, null, decodeOptions)
-                    }
-                }
+                retriever.release()
             } catch (_: Exception) {
-                return null
             }
         }
-
-        return null
     }
 
     private fun ensureDefaultArtworkFile(cacheDir: File): File {
@@ -129,7 +126,7 @@ class MediaArtworkLoader(private val context: Context) {
         }
 
         writeFileAtomically(fallback) { out ->
-            context.resources.openRawResource(R.drawable.default_track_artwork).use { input ->
+            context.resources.openRawResource(R.raw.default_track_artwork).use { input ->
                 input.copyTo(out)
             }
         }

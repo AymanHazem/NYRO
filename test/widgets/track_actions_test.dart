@@ -152,5 +152,31 @@ void main() {
         await harness.drainTimers(tester);
       },
     );
+
+    testWidgets(
+      'cancelled ringtone write consent shows Ringtone not changed feedback',
+      (tester) async {
+        harness.mediaStore.permissionStatus = AudioPermissionStatus.granted;
+        harness.mediaStore.nextRingtoneResult = RingtoneResult.cancelled;
+        await harness.seedLibrary([
+          sampleTrackInput(
+            601,
+            title: 'Consent Track',
+            artist: 'Kira',
+            dateAddedSeconds: 1000,
+          ),
+        ]);
+
+        await harness.pumpApp(tester);
+
+        await tester.tap(find.byTooltip('Track options').first);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Set as ringtone'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Ringtone not changed.'), findsOneWidget);
+        await harness.drainTimers(tester);
+      },
+    );
   });
 }

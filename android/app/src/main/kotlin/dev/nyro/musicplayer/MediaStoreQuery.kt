@@ -14,6 +14,7 @@ class MediaStoreQuery(private val context: Context) {
     companion object {
         private const val TAG = "NyroMediaStoreQuery"
         private const val MAX_LIMIT = 500
+        const val LEGACY_EXTERNAL_VOLUME = "external"
     }
 
     fun getExternalAudioVolumes(): List<String> {
@@ -23,7 +24,27 @@ class MediaStoreQuery(private val context: Context) {
                 return volumes.sorted()
             }
         }
-        return listOf(MediaStore.VOLUME_EXTERNAL)
+        val fallbackVolume = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            MediaStore.VOLUME_EXTERNAL
+        } else {
+            LEGACY_EXTERNAL_VOLUME
+        }
+        return listOf(fallbackVolume)
+    }
+
+    fun getMediaStoreChangeToken(): String? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
+        return try {
+            val volumes = MediaStore.getExternalVolumeNames(context).sorted()
+            if (volumes.isEmpty()) return null
+            volumes.joinToString(separator = "|") { volume ->
+                val version = MediaStore.getVersion(context, volume)
+                val generation = MediaStore.getGeneration(context, volume)
+                "$volume:$version:$generation"
+            }
+        } catch (_: Exception) {
+            null
+        }
     }
 
     fun getAudioTracksPage(

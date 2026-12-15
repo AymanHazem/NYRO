@@ -12,11 +12,11 @@ import android.content.pm.PackageManager
 import android.media.RingtoneManager
 import android.net.Uri
 import android.os.Build
-import android.os.Environment
 import android.os.Handler
 import android.provider.MediaStore
 import android.provider.Settings
-import androidx.core.app.ActivityCompat
+import androidx.activity.result.ActivityResultLauncher
+import androidx.activity.result.IntentSenderRequest
 import androidx.core.content.ContextCompat
 import io.flutter.plugin.common.MethodChannel
 import java.util.concurrent.ExecutorService
@@ -28,24 +28,70 @@ class TrackActionsHandler(
     private val workerExecutor: ExecutorService,
     private val isDisposed: () -> Boolean,
 ) {
-    companion object {
-        private val FILENAME_SANITIZE_REGEX = Regex("[^\\p{L}\\p{N}._ -]")
+    private enum class DeleteStage {
+        CHECKING,
+        AWAITING_DELETE_INTENT,
+        AWAITING_Q_CONSENT,
+        AWAITING_WRITE_PERMISSION,
     }
 
-    private data class PendingRingtoneRequest(
-        val contentUri: String,
-        val title: String?,
-        val mimeType: String?,
-        val result: MethodChannel.Result,
-    )
+    private enum class RingtoneStage {
+        AWAITING_WRITE_SETTINGS,
+        APPLYING,
+        AWAITING_WRITE_CONSENT,
+        AWAITING_WRITE_PERMISSION,
+    }
 
-    private data class PendingDeleteRequest(
-        val uri: Uri,
-        val result: MethodChannel.Result,
-    )
+    private sealed interface PendingAction {
+        val uri: Uri
+        val result: MethodChannel.Result
 
-    private var pendingRingtone: PendingRingtoneRequest? = null
-    private var pendingDelete: PendingDeleteRequest? = null
+        data class Delete(
+            override val uri: Uri,
+            override val result: MethodChannel.Result,
+            var stage: DeleteStage = DeleteStage.CHECKING,
+        ) : PendingAction
+
+        data class Ringtone(
+            override val uri: Uri,
+            override val result: MethodChannel.Result,
+            var stage: RingtoneStage,
+        ) : PendingAction
+    }
+
+    private var writeStorageLauncher: ActivityResultLauncher<Array<String>>? = null
+    private var intentSenderLauncher: ActivityResultLauncher<IntentSenderRequest>? = null
+    private var writeSettingsLauncher: ActivityResultLauncher<Intent>? = null
+    private var pendingAction: PendingAction? = null
+
+    fun attachLaunchers(
+        writeStorageLauncher: ActivityResultLauncher<Array<String>>?,
+        intentSenderLauncher: ActivityResultLauncher<IntentSenderRequest>?,
+        writeSettingsLauncher: ActivityResultLauncher<Intent>?,
+    ) {
+        this.writeStorageLauncher = writeStorageLauncher
+        this.intentSenderLauncher = intentSenderLauncher
+        this.writeSettingsLauncher = writeSettingsLauncher
+    }
+
+    fun detachActivity() {
+        writeStorageLauncher = null
+        intentSenderLauncher = null
+        writeSettingsLauncher = null
+        val active = pendingAction ?: return
+        pendingAction = null
+        when (active) {
+            is PendingAction.Delete -> active.result.success("cancelled")
+            is PendingAction.Ringtone -> {
+                val reply = if (active.stage == RingtoneStage.AWAITING_WRITE_SETTINGS) {
+                    "permissionRequired"
+                } else {
+                    "cancelled"
+                }
+                active.result.success(reply)
+            }
+        }
+    }
 
     fun shareAudioTrack(
         contentUriString: String,
@@ -87,73 +133,77 @@ class TrackActionsHandler(
 
     fun setAsRingtone(
         contentUriString: String,
-        title: String?,
-        mimeType: String?,
         result: MethodChannel.Result,
     ) {
+        if (pendingAction != null) {
+            result.error("RINGTONE_IN_PROGRESS", "A track action is already in progress.", null)
+            return
+        }
+
+        val uri = Uri.parse(contentUriString)
         if (!Settings.System.canWrite(appContext)) {
-            val activity = activeActivity()
-            if (activity == null) {
+            val launcher = writeSettingsLauncher
+            if (activeActivity() == null || launcher == null) {
                 result.success("permissionRequired")
                 return
             }
-            if (pendingRingtone != null) {
-                result.error("RINGTONE_IN_PROGRESS", "A ringtone request is already in progress.", null)
-                return
-            }
+            val action = PendingAction.Ringtone(
+                uri = uri,
+                result = result,
+                stage = RingtoneStage.AWAITING_WRITE_SETTINGS,
+            )
+            pendingAction = action
             try {
-                pendingRingtone = PendingRingtoneRequest(
-                    contentUri = contentUriString,
-                    title = title,
-                    mimeType = mimeType,
-                    result = result,
-                )
                 val settingsIntent = Intent(
                     Settings.ACTION_MANAGE_WRITE_SETTINGS,
                     Uri.parse("package:${appContext.packageName}"),
                 )
-                @Suppress("DEPRECATION")
-                activity.startActivityForResult(settingsIntent, RequestCodes.WRITE_SETTINGS)
+                launcher.launch(settingsIntent)
             } catch (e: Exception) {
-                pendingRingtone = null
-                result.error(
-                    "WRITE_SETTINGS_ERROR",
-                    e.message ?: "Could not open system settings.",
-                    null,
-                )
+                finishActionImmediate(action) {
+                    result.error(
+                        "WRITE_SETTINGS_ERROR",
+                        e.message ?: "Could not open system settings.",
+                        null,
+                    )
+                }
             }
             return
         }
 
-        applyRingtoneAsync(contentUriString, title, mimeType, result)
+        val action = PendingAction.Ringtone(
+            uri = uri,
+            result = result,
+            stage = RingtoneStage.APPLYING,
+        )
+        pendingAction = action
+        applyRingtoneAsync(action)
     }
 
     fun deleteTrackFromDevice(
         contentUriString: String,
         result: MethodChannel.Result,
     ) {
-        if (pendingDelete != null) {
-            result.error("DELETE_IN_PROGRESS", "A delete request is already in progress.", null)
+        if (pendingAction != null) {
+            result.error("DELETE_IN_PROGRESS", "A track action is already in progress.", null)
             return
         }
 
         val uri = Uri.parse(contentUriString)
-        // Reserve the slot synchronously on the main thread so concurrent
-        // delete calls cannot race past the guard while uriExists() runs.
-        val request = PendingDeleteRequest(uri = uri, result = result)
-        pendingDelete = request
+        val action = PendingAction.Delete(uri = uri, result = result)
+        pendingAction = action
 
         runBackground {
             if (!uriExists(uri)) {
-                finishDelete(request) { result.success("deleted") }
+                finishAction(action) { result.success("deleted") }
                 return@runBackground
             }
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 postMain {
-                    val activity = activeActivity()
-                    if (activity == null) {
-                        finishDeleteImmediate(request) {
+                    val launcher = intentSenderLauncher
+                    if (activeActivity() == null || launcher == null) {
+                        finishActionImmediate(action) {
                             result.error(
                                 "NO_ACTIVITY",
                                 "Cannot confirm deletion without an active Activity.",
@@ -167,15 +217,16 @@ class TrackActionsHandler(
                             appContext.contentResolver,
                             listOf(uri),
                         )
+                        action.stage = DeleteStage.AWAITING_DELETE_INTENT
                         launchIntentSender(
-                            activity = activity,
+                            launcher = launcher,
                             intentSender = pendingIntent.intentSender,
-                            requestCode = RequestCodes.DELETE_TRACK,
-                            request = request,
+                            action = action,
+                            errorCode = "DELETE_ERROR",
                             fallbackMessage = "Unable to delete file.",
                         )
                     } catch (e: Exception) {
-                        finishDeleteImmediate(request) {
+                        finishActionImmediate(action) {
                             result.error("DELETE_ERROR", e.message ?: "Unable to delete file.", null)
                         }
                     }
@@ -186,13 +237,13 @@ class TrackActionsHandler(
             if (Build.VERSION.SDK_INT == Build.VERSION_CODES.Q) {
                 try {
                     val gone = deleteUriNow(uri)
-                    finishDelete(request) { result.success(if (gone) "deleted" else "failed") }
+                    finishAction(action) { result.success(if (gone) "deleted" else "failed") }
                 } catch (e: SecurityException) {
                     val recoverable = e as? RecoverableSecurityException
                     postMain {
-                        val activity = activeActivity()
-                        if (recoverable == null || activity == null) {
-                            finishDeleteImmediate(request) {
+                        val launcher = intentSenderLauncher
+                        if (recoverable == null || activeActivity() == null || launcher == null) {
+                            finishActionImmediate(action) {
                                 result.error(
                                     "DELETE_ERROR",
                                     e.message ?: "Permission required to delete file.",
@@ -201,16 +252,17 @@ class TrackActionsHandler(
                             }
                             return@postMain
                         }
+                        action.stage = DeleteStage.AWAITING_Q_CONSENT
                         launchIntentSender(
-                            activity = activity,
+                            launcher = launcher,
                             intentSender = recoverable.userAction.actionIntent.intentSender,
-                            requestCode = RequestCodes.DELETE_TRACK_Q,
-                            request = request,
+                            action = action,
+                            errorCode = "DELETE_ERROR",
                             fallbackMessage = "Unable to confirm deletion.",
                         )
                     }
                 } catch (e: Exception) {
-                    finishDelete(request) {
+                    finishAction(action) {
                         result.error("DELETE_ERROR", e.message ?: "Unable to delete file.", null)
                     }
                 }
@@ -218,90 +270,253 @@ class TrackActionsHandler(
             }
 
             // Android 8 - 9 (API 26 - 28)
-            val hasWrite = ContextCompat.checkSelfPermission(
-                appContext,
-                Manifest.permission.WRITE_EXTERNAL_STORAGE,
-            ) == PackageManager.PERMISSION_GRANTED
-            if (!hasWrite) {
-                postMain {
-                    val activity = activeActivity()
-                    if (activity == null) {
-                        finishDeleteImmediate(request) {
-                            result.error(
-                                "PERMISSION_DENIED",
-                                "Storage write permission is required.",
-                                null,
-                            )
-                        }
-                        return@postMain
-                    }
-                    ActivityCompat.requestPermissions(
-                        activity,
-                        arrayOf(Manifest.permission.WRITE_EXTERNAL_STORAGE),
-                        RequestCodes.WRITE_STORAGE_DELETE,
-                    )
-                }
+            if (!hasLegacyWritePermission()) {
+                requestLegacyWritePermission(
+                    action = action,
+                    onBeforeLaunch = { action.stage = DeleteStage.AWAITING_WRITE_PERMISSION },
+                    onNoActivity = {
+                        result.error("PERMISSION_DENIED", "Storage write permission is required.", null)
+                    },
+                )
                 return@runBackground
             }
 
-            deleteLegacyUri(request)
+            deleteLegacyUri(action)
         }
     }
 
-    fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?): Boolean {
-        when (requestCode) {
-            RequestCodes.WRITE_SETTINGS -> {
-                val req = pendingRingtone ?: return true
-                pendingRingtone = null
-                if (Settings.System.canWrite(appContext)) {
-                    applyRingtoneAsync(req.contentUri, req.title, req.mimeType, req.result)
-                } else {
-                    req.result.success("permissionRequired")
+    fun onWriteSettingsResult() {
+        val action = pendingAction as? PendingAction.Ringtone ?: return
+        if (action.stage != RingtoneStage.AWAITING_WRITE_SETTINGS) return
+        if (Settings.System.canWrite(appContext)) {
+            action.stage = RingtoneStage.APPLYING
+            applyRingtoneAsync(action)
+        } else {
+            finishActionImmediate(action) { action.result.success("permissionRequired") }
+        }
+    }
+
+    fun onIntentSenderResult(resultCode: Int) {
+        val action = pendingAction ?: return
+        when (action) {
+            is PendingAction.Delete -> when (action.stage) {
+                DeleteStage.AWAITING_DELETE_INTENT -> {
+                    finishActionImmediate(action) {
+                        action.result.success(if (resultCode == Activity.RESULT_OK) "deleted" else "cancelled")
+                    }
                 }
-                return true
+                DeleteStage.AWAITING_Q_CONSENT -> {
+                    if (resultCode != Activity.RESULT_OK) {
+                        finishActionImmediate(action) { action.result.success("cancelled") }
+                    } else {
+                        runBackground { deleteLegacyUri(action) }
+                    }
+                }
+                else -> Unit
             }
 
-            RequestCodes.DELETE_TRACK -> {
-                val req = pendingDelete ?: return true
-                pendingDelete = null
-                req.result.success(if (resultCode == Activity.RESULT_OK) "deleted" else "cancelled")
-                return true
-            }
-
-            RequestCodes.DELETE_TRACK_Q -> {
-                val req = pendingDelete ?: return true
-                pendingDelete = null
+            is PendingAction.Ringtone -> {
+                if (action.stage != RingtoneStage.AWAITING_WRITE_CONSENT) return
                 if (resultCode != Activity.RESULT_OK) {
-                    req.result.success("cancelled")
-                    return true
+                    finishActionImmediate(action) { action.result.success("cancelled") }
+                } else {
+                    action.stage = RingtoneStage.APPLYING
+                    runBackground { updateRingtoneFlagAndApply(action) }
                 }
-                runBackground { deleteLegacyUri(req) }
-                return true
             }
-
-            else -> return false
         }
     }
 
-    fun onRequestPermissionsResult(requestCode: Int, grantResults: IntArray): Boolean {
-        if (requestCode != RequestCodes.WRITE_STORAGE_DELETE) {
-            return false
+    fun onWriteStoragePermissionResult(grants: Map<String, Boolean>) {
+        val action = pendingAction ?: return
+        val granted = grants[Manifest.permission.WRITE_EXTERNAL_STORAGE] == true || hasLegacyWritePermission()
+        when (action) {
+            is PendingAction.Delete -> {
+                if (action.stage != DeleteStage.AWAITING_WRITE_PERMISSION) return
+                if (!granted) {
+                    finishActionImmediate(action) { action.result.success("cancelled") }
+                } else {
+                    runBackground { deleteLegacyUri(action) }
+                }
+            }
+
+            is PendingAction.Ringtone -> {
+                if (action.stage != RingtoneStage.AWAITING_WRITE_PERMISSION) return
+                if (!granted) {
+                    finishActionImmediate(action) { action.result.success("cancelled") }
+                } else {
+                    action.stage = RingtoneStage.APPLYING
+                    runBackground { updateRingtoneFlagAndApply(action) }
+                }
+            }
         }
-        val req = pendingDelete ?: return true
-        pendingDelete = null
-        val granted = grantResults.isNotEmpty() &&
-            grantResults[0] == PackageManager.PERMISSION_GRANTED
-        if (!granted) {
-            req.result.success("cancelled")
-            return true
-        }
-        runBackground { deleteLegacyUri(req) }
-        return true
     }
 
     fun dispose() {
-        pendingRingtone = null
-        pendingDelete = null
+        detachActivity()
+    }
+
+    private fun applyRingtoneAsync(action: PendingAction.Ringtone) {
+        runBackground {
+            try {
+                try {
+                    RingtoneManager.setActualDefaultRingtoneUri(
+                        appContext,
+                        RingtoneManager.TYPE_RINGTONE,
+                        action.uri,
+                    )
+                    finishAction(action) { action.result.success("success") }
+                    return@runBackground
+                } catch (_: Exception) {
+                    // Some devices require IS_RINGTONE=1 on the MediaStore row before accepting the URI.
+                }
+
+                if (isMarkedAsRingtone(action.uri)) {
+                    finishAction(action) { action.result.success("failed") }
+                    return@runBackground
+                }
+
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+                    if (!hasLegacyWritePermission()) {
+                        requestLegacyWritePermission(
+                            action = action,
+                            onBeforeLaunch = { action.stage = RingtoneStage.AWAITING_WRITE_PERMISSION },
+                            onNoActivity = { action.result.success("failed") },
+                        )
+                        return@runBackground
+                    }
+                    updateRingtoneFlagAndApply(action)
+                    return@runBackground
+                }
+
+                try {
+                    markAsRingtone(action.uri)
+                    RingtoneManager.setActualDefaultRingtoneUri(
+                        appContext,
+                        RingtoneManager.TYPE_RINGTONE,
+                        action.uri,
+                    )
+                    finishAction(action) { action.result.success("success") }
+                } catch (e: SecurityException) {
+                    requestRingtoneWriteConsent(action, e)
+                }
+            } catch (e: Exception) {
+                finishAction(action) {
+                    action.result.error("RINGTONE_ERROR", e.message ?: "Unable to set ringtone.", null)
+                }
+            }
+        }
+    }
+
+    private fun requestRingtoneWriteConsent(
+        action: PendingAction.Ringtone,
+        securityError: SecurityException,
+    ) {
+        postMain {
+            val launcher = intentSenderLauncher
+            if (activeActivity() == null || launcher == null) {
+                finishActionImmediate(action) { action.result.success("failed") }
+                return@postMain
+            }
+            try {
+                val intentSender = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    MediaStore.createWriteRequest(
+                        appContext.contentResolver,
+                        listOf(action.uri),
+                    ).intentSender
+                } else if (Build.VERSION.SDK_INT == Build.VERSION_CODES.Q) {
+                    (securityError as? RecoverableSecurityException)
+                        ?.userAction
+                        ?.actionIntent
+                        ?.intentSender
+                } else {
+                    null
+                }
+                if (intentSender == null) {
+                    finishActionImmediate(action) { action.result.success("failed") }
+                    return@postMain
+                }
+                action.stage = RingtoneStage.AWAITING_WRITE_CONSENT
+                launchIntentSender(
+                    launcher = launcher,
+                    intentSender = intentSender,
+                    action = action,
+                    errorCode = "RINGTONE_ERROR",
+                    fallbackMessage = "Unable to request permission to update ringtone metadata.",
+                )
+            } catch (e: Exception) {
+                finishActionImmediate(action) {
+                    action.result.error("RINGTONE_ERROR", e.message ?: "Unable to set ringtone.", null)
+                }
+            }
+        }
+    }
+
+    private fun updateRingtoneFlagAndApply(action: PendingAction.Ringtone) {
+        try {
+            markAsRingtone(action.uri)
+            RingtoneManager.setActualDefaultRingtoneUri(
+                appContext,
+                RingtoneManager.TYPE_RINGTONE,
+                action.uri,
+            )
+            finishAction(action) { action.result.success("success") }
+        } catch (e: Exception) {
+            finishAction(action) {
+                action.result.error("RINGTONE_ERROR", e.message ?: "Unable to set ringtone.", null)
+            }
+        }
+    }
+
+    private fun markAsRingtone(uri: Uri) {
+        val values = ContentValues().apply {
+            put(MediaStore.Audio.Media.IS_RINGTONE, 1)
+        }
+        appContext.contentResolver.update(uri, values, null, null)
+    }
+
+    private fun isMarkedAsRingtone(uri: Uri): Boolean {
+        return try {
+            appContext.contentResolver.query(
+                uri,
+                arrayOf(MediaStore.Audio.Media.IS_RINGTONE),
+                null,
+                null,
+                null,
+            )?.use { cursor ->
+                val idx = cursor.getColumnIndex(MediaStore.Audio.Media.IS_RINGTONE)
+                idx >= 0 && cursor.moveToFirst() && cursor.getInt(idx) == 1
+            } == true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun requestLegacyWritePermission(
+        action: PendingAction,
+        onBeforeLaunch: () -> Unit,
+        onNoActivity: () -> Unit,
+    ) {
+        postMain {
+            val launcher = writeStorageLauncher
+            if (activeActivity() == null || launcher == null) {
+                finishActionImmediate(action, onNoActivity)
+                return@postMain
+            }
+            onBeforeLaunch()
+            try {
+                launcher.launch(arrayOf(Manifest.permission.WRITE_EXTERNAL_STORAGE))
+            } catch (_: Exception) {
+                finishActionImmediate(action) { action.result.success("cancelled") }
+            }
+        }
+    }
+
+    private fun hasLegacyWritePermission(): Boolean {
+        return ContextCompat.checkSelfPermission(
+            appContext,
+            Manifest.permission.WRITE_EXTERNAL_STORAGE,
+        ) == PackageManager.PERMISSION_GRANTED
     }
 
     private fun activeActivity(): Activity? {
@@ -310,130 +525,39 @@ class TrackActionsHandler(
     }
 
     private fun launchIntentSender(
-        activity: Activity,
+        launcher: ActivityResultLauncher<IntentSenderRequest>,
         intentSender: IntentSender,
-        requestCode: Int,
-        request: PendingDeleteRequest,
+        action: PendingAction,
+        errorCode: String,
         fallbackMessage: String,
     ) {
         try {
-            @Suppress("DEPRECATION")
-            activity.startIntentSenderForResult(intentSender, requestCode, null, 0, 0, 0)
+            launcher.launch(IntentSenderRequest.Builder(intentSender).build())
         } catch (e: Exception) {
-            finishDeleteImmediate(request) {
-                request.result.error("DELETE_ERROR", e.message ?: fallbackMessage, null)
+            finishActionImmediate(action) {
+                action.result.error(errorCode, e.message ?: fallbackMessage, null)
             }
         }
     }
 
-    private fun finishDelete(request: PendingDeleteRequest, reply: () -> Unit) {
-        postMain { finishDeleteImmediate(request, reply) }
+    private fun finishAction(action: PendingAction, reply: () -> Unit) {
+        postMain { finishActionImmediate(action, reply) }
     }
 
-    private fun finishDeleteImmediate(request: PendingDeleteRequest, reply: () -> Unit) {
-        if (pendingDelete === request) {
-            pendingDelete = null
+    private fun finishActionImmediate(action: PendingAction, reply: () -> Unit) {
+        if (pendingAction === action) {
+            pendingAction = null
         }
         reply()
     }
 
-    private fun applyRingtoneAsync(
-        contentUriString: String,
-        title: String?,
-        mimeType: String?,
-        result: MethodChannel.Result,
-    ) {
-        runBackground {
-            try {
-                val sourceUri = Uri.parse(contentUriString)
-                try {
-                    RingtoneManager.setActualDefaultRingtoneUri(
-                        appContext,
-                        RingtoneManager.TYPE_RINGTONE,
-                        sourceUri,
-                    )
-                    postMain { result.success("success") }
-                    return@runBackground
-                } catch (_: Exception) {
-                    // Fall back to copying into MediaStore Ringtones on strict OEM ROMs.
-                }
-
-                val fallbackUri = copyToRingtonesCollection(sourceUri, title, mimeType)
-                if (fallbackUri != null) {
-                    RingtoneManager.setActualDefaultRingtoneUri(
-                        appContext,
-                        RingtoneManager.TYPE_RINGTONE,
-                        fallbackUri,
-                    )
-                    postMain { result.success("success") }
-                } else {
-                    postMain { result.success("failed") }
-                }
-            } catch (e: Exception) {
-                postMain {
-                    result.error("RINGTONE_ERROR", e.message ?: "Unable to set ringtone.", null)
-                }
-            }
-        }
-    }
-
-    private fun copyToRingtonesCollection(
-        sourceUri: Uri,
-        title: String?,
-        mimeType: String?,
-    ): Uri? {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return null
-        val resolver = appContext.contentResolver
-        val resolvedMime = resolveMimeType(sourceUri, mimeType, fallback = "audio/mpeg")
-        val trimmedTitle = title?.trim()?.takeIf { it.isNotEmpty() }
-        val cleanTitle = (trimmedTitle ?: "NYRO_Ringtone")
-            .replace(FILENAME_SANITIZE_REGEX, "_")
-        val ext = when {
-            resolvedMime.contains("mpeg") || resolvedMime.contains("mp3") -> "mp3"
-            resolvedMime.contains("mp4") || resolvedMime.contains("m4a") || resolvedMime.contains("aac") -> "m4a"
-            resolvedMime.contains("ogg") -> "ogg"
-            resolvedMime.contains("wav") -> "wav"
-            resolvedMime.contains("flac") -> "flac"
-            else -> "mp3"
-        }
-        val values = ContentValues().apply {
-            put(MediaStore.MediaColumns.DISPLAY_NAME, "$cleanTitle.$ext")
-            put(MediaStore.MediaColumns.MIME_TYPE, resolvedMime)
-            put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_RINGTONES)
-            put(MediaStore.Audio.Media.TITLE, trimmedTitle ?: cleanTitle)
-            put(MediaStore.Audio.Media.IS_RINGTONE, 1)
-            put(MediaStore.Audio.Media.IS_PENDING, 1)
-        }
-        val targetUri = resolver.insert(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, values)
-            ?: return null
+    private fun deleteLegacyUri(action: PendingAction.Delete) {
         try {
-            resolver.openInputStream(sourceUri)?.use { input ->
-                resolver.openOutputStream(targetUri)?.use { output ->
-                    input.copyTo(output)
-                } ?: throw IllegalStateException("Could not open ringtone output stream.")
-            } ?: throw IllegalStateException("Could not open source audio stream.")
-
-            val publishValues = ContentValues().apply {
-                put(MediaStore.Audio.Media.IS_PENDING, 0)
-            }
-            resolver.update(targetUri, publishValues, null, null)
-            return targetUri
-        } catch (_: Exception) {
-            try {
-                resolver.delete(targetUri, null, null)
-            } catch (_: Exception) {
-            }
-            return null
-        }
-    }
-
-    private fun deleteLegacyUri(request: PendingDeleteRequest) {
-        try {
-            val gone = deleteUriNow(request.uri)
-            finishDelete(request) { request.result.success(if (gone) "deleted" else "failed") }
+            val gone = deleteUriNow(action.uri)
+            finishAction(action) { action.result.success(if (gone) "deleted" else "failed") }
         } catch (e: Exception) {
-            finishDelete(request) {
-                request.result.error("DELETE_ERROR", e.message ?: "Unable to delete file.", null)
+            finishAction(action) {
+                action.result.error("DELETE_ERROR", e.message ?: "Unable to delete file.", null)
             }
         }
     }

@@ -8,7 +8,7 @@ abstract final class AppConstants {
       'dev.nyro.musicplayer/media_store_events';
 
   static const String audioNotificationChannelId =
-      'dev.nyro.musicplayer.channel.playback';
+      'dev.nyro.musicplayer.channel.playback.v2';
   static const String audioNotificationChannelName = 'NYRO Playback';
 
   static const int singletonRowId = 1;

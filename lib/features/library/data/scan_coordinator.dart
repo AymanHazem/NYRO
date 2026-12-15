@@ -62,6 +62,7 @@ class ScanCoordinator {
   bool _pendingFollowUpRequiresPrompt = false;
   StreamSubscription<void>? _observerSub;
   Timer? _debounceTimer;
+  String? _lastCompletedToken;
   bool _disposed = false;
 
   ScanProgressState get currentState => _currentState;
@@ -125,6 +126,15 @@ class ScanCoordinator {
             ),
           );
         }
+        return _currentState;
+      }
+
+      final tokenBeforeScan = await _mediaStoreClient
+          .getMediaStoreChangeToken();
+      if (_disposed) return _currentState;
+      if (silentIfNoPermission &&
+          tokenBeforeScan != null &&
+          tokenBeforeScan == _lastCompletedToken) {
         return _currentState;
       }
 
@@ -192,6 +202,7 @@ class ScanCoordinator {
         observedTrackIds,
         nowMs: nowMs,
       );
+      _lastCompletedToken = tokenBeforeScan;
 
       _emit(
         ScanProgressState(

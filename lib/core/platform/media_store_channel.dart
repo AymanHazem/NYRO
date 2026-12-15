@@ -113,12 +113,14 @@ class MediaStorePageResult {
 
 enum RingtoneResult {
   success,
+  cancelled,
   permissionRequired,
   failed;
 
   static RingtoneResult parse(String? raw) {
     return switch (raw) {
       'success' => RingtoneResult.success,
+      'cancelled' => RingtoneResult.cancelled,
       'permissionRequired' => RingtoneResult.permissionRequired,
       _ => RingtoneResult.failed,
     };
@@ -148,6 +150,7 @@ abstract class MediaStoreClient {
   Future<bool> openAppSettings();
   Future<bool> openExternalUrl(String url);
   Future<List<String>> getExternalAudioVolumes();
+  Future<String?> getMediaStoreChangeToken();
   Future<MediaStorePageResult> getAudioTracksPage({
     required String volumeName,
     required int afterId,
@@ -316,6 +319,17 @@ class MethodChannelMediaStoreClient implements MediaStoreClient {
     );
     if (result == null) return const [];
     return result.whereType<String>().where((v) => v.isNotEmpty).toList();
+  }
+
+  @override
+  Future<String?> getMediaStoreChangeToken() async {
+    try {
+      return _asNonEmptyString(
+        await _methodChannel.invokeMethod<String>('getMediaStoreChangeToken'),
+      );
+    } catch (_) {
+      return null;
+    }
   }
 
   @override

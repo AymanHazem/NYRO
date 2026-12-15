@@ -8,6 +8,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import androidx.activity.result.ActivityResultLauncher
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import io.flutter.plugin.common.MethodChannel
@@ -23,8 +24,25 @@ class AudioPermissionHandler(private val appContext: Context) {
         appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     }
 
-    private var pendingResult: MethodChannel.Result? = null
+    private var permissionsLauncher: ActivityResultLauncher<Array<String>>? = null
+    private var pendingAudioResult: MethodChannel.Result? = null
     private var pendingNotificationResult: MethodChannel.Result? = null
+
+    fun attachLauncher(launcher: ActivityResultLauncher<Array<String>>?) {
+        permissionsLauncher = launcher
+    }
+
+    fun detachActivity() {
+        permissionsLauncher = null
+        pendingAudioResult?.let {
+            pendingAudioResult = null
+            it.success(getStatus(null))
+        }
+        pendingNotificationResult?.let {
+            pendingNotificationResult = null
+            it.success(false)
+        }
+    }
 
     fun requiredPermission(): String {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -60,12 +78,13 @@ class AudioPermissionHandler(private val appContext: Context) {
             return
         }
 
-        if (activity == null) {
+        val launcher = permissionsLauncher
+        if (activity == null || launcher == null) {
             result.error("NO_ACTIVITY", "Cannot request permission without an active Activity.", null)
             return
         }
 
-        if (pendingResult != null) {
+        if (pendingAudioResult != null || pendingNotificationResult != null) {
             result.error(
                 "PERMISSION_REQUEST_IN_PROGRESS",
                 "An audio permission request is already in progress.",
@@ -90,12 +109,13 @@ class AudioPermissionHandler(private val appContext: Context) {
             apply()
         }
 
-        pendingResult = result
-        ActivityCompat.requestPermissions(
-            activity,
-            permissionsToRequest.toTypedArray(),
-            RequestCodes.AUDIO_PERMISSION,
-        )
+        pendingAudioResult = result
+        try {
+            launcher.launch(permissionsToRequest.toTypedArray())
+        } catch (e: Exception) {
+            pendingAudioResult = null
+            result.error("PERMISSION_ERROR", e.message ?: "Unable to request permission.", null)
+        }
     }
 
     fun requestNotificationPermission(
@@ -118,52 +138,37 @@ class AudioPermissionHandler(private val appContext: Context) {
             return
         }
 
-        if (activity == null || pendingNotificationResult != null) {
+        val launcher = permissionsLauncher
+        if (activity == null || launcher == null || pendingAudioResult != null || pendingNotificationResult != null) {
             result.success(false)
             return
         }
 
         prefs.edit().putBoolean(KEY_HAS_REQUESTED_NOTIFICATIONS, true).apply()
         pendingNotificationResult = result
-        ActivityCompat.requestPermissions(
-            activity,
-            arrayOf(Manifest.permission.POST_NOTIFICATIONS),
-            RequestCodes.NOTIFICATION_PERMISSION,
-        )
+        try {
+            launcher.launch(arrayOf(Manifest.permission.POST_NOTIFICATIONS))
+        } catch (_: Exception) {
+            pendingNotificationResult = null
+            result.success(false)
+        }
     }
 
-    fun onRequestPermissionsResult(
-        activity: Activity?,
-        requestCode: Int,
-        permissions: Array<out String>,
-        grantResults: IntArray,
-    ): Boolean {
-        when (requestCode) {
-            RequestCodes.NOTIFICATION_PERMISSION -> {
-                val callback = pendingNotificationResult ?: return true
-                pendingNotificationResult = null
-                val granted = isPermissionGrantedInResult(
-                    Manifest.permission.POST_NOTIFICATIONS,
-                    permissions,
-                    grantResults,
-                )
-                callback.success(granted)
-                return true
-            }
+    fun onPermissionsResult(activity: Activity?, grants: Map<String, Boolean>) {
+        pendingNotificationResult?.let { callback ->
+            pendingNotificationResult = null
+            val granted = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+                grants[Manifest.permission.POST_NOTIFICATIONS] == true ||
+                isGranted(Manifest.permission.POST_NOTIFICATIONS)
+            callback.success(granted)
+            return
+        }
 
-            RequestCodes.AUDIO_PERMISSION -> {
-                val callback = pendingResult ?: return true
-                pendingResult = null
-                val granted = isPermissionGrantedInResult(
-                    requiredPermission(),
-                    permissions,
-                    grantResults,
-                )
-                callback.success(if (granted) "granted" else getStatus(activity))
-                return true
-            }
-
-            else -> return false
+        pendingAudioResult?.let { callback ->
+            pendingAudioResult = null
+            val permission = requiredPermission()
+            val granted = grants[permission] == true || isGranted(permission)
+            callback.success(if (granted) "granted" else getStatus(activity))
         }
     }
 
@@ -181,8 +186,7 @@ class AudioPermissionHandler(private val appContext: Context) {
     }
 
     fun dispose() {
-        pendingResult = null
-        pendingNotificationResult = null
+        detachActivity()
     }
 
     private fun isGranted(permission: String): Boolean {
@@ -190,17 +194,5 @@ class AudioPermissionHandler(private val appContext: Context) {
             appContext,
             permission,
         ) == PackageManager.PERMISSION_GRANTED
-    }
-
-    private fun isPermissionGrantedInResult(
-        target: String,
-        permissions: Array<out String>,
-        grantResults: IntArray,
-    ): Boolean {
-        val idx = permissions.indexOf(target)
-        if (idx in grantResults.indices) {
-            return grantResults[idx] == PackageManager.PERMISSION_GRANTED
-        }
-        return grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED
     }
 }

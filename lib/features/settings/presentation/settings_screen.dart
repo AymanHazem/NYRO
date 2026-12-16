@@ -161,7 +161,7 @@ class SettingsScreen extends ConsumerWidget {
                 ),
                 title: 'NYRO',
                 subtitle:
-                    'Version ${AppConstants.appVersion} · Offline personal Android music player',
+                    'Version ${AppConstants.appVersion} · Offline Android music player',
               ),
               SettingsTile(
                 leading: SettingsIconBadge.icon(
@@ -170,7 +170,7 @@ class SettingsScreen extends ConsumerWidget {
                   tintColor: tokens.surfaceHighlight,
                 ),
                 title: 'Local-only storage',
-                subtitle: 'No account, no internet requirement, and no modification of original audio files on your phone.',
+                subtitle: 'No account or internet required. Original audio files are only modified or deleted when you choose to.',
               ),
               SettingsTile(
                 leading: SettingsIconBadge.icon(

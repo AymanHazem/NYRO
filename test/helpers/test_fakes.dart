@@ -38,9 +38,18 @@ class FakeMediaStoreClient implements MediaStoreClient {
   final List<String> deletedDeviceUris = [];
 
   final StreamController<void> _changes = StreamController<void>.broadcast();
+  final StreamController<ExternalAudioRequest> _externalAudioIntents =
+      StreamController<ExternalAudioRequest>.broadcast();
+  ExternalAudioRequest? initialExternalAudio;
 
   void emitChange() {
     if (!_changes.isClosed) _changes.add(null);
+  }
+
+  void emitExternalAudio(ExternalAudioRequest request) {
+    if (!_externalAudioIntents.isClosed) {
+      _externalAudioIntents.add(request);
+    }
   }
 
   @override
@@ -157,10 +166,22 @@ class FakeMediaStoreClient implements MediaStoreClient {
   }
 
   @override
+  Future<ExternalAudioRequest?> consumeInitialExternalAudio() async {
+    final pending = initialExternalAudio;
+    initialExternalAudio = null;
+    return pending;
+  }
+
+  @override
+  Stream<ExternalAudioRequest> watchExternalAudioIntents() =>
+      _externalAudioIntents.stream;
+
+  @override
   Stream<void> watchMediaStoreChanges() => _changes.stream;
 
   void dispose() {
     _changes.close();
+    _externalAudioIntents.close();
   }
 }
 

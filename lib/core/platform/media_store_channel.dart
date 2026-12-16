@@ -111,6 +111,51 @@ class MediaStorePageResult {
   final bool hasMore;
 }
 
+class ExternalAudioRequest {
+  const ExternalAudioRequest({
+    required this.contentUri,
+    this.mediaStoreId,
+    this.displayName,
+    this.title,
+    this.artist,
+    this.album,
+    this.durationMs,
+    this.mimeType,
+    this.sizeBytes,
+    this.error,
+  });
+
+  static ExternalAudioRequest? tryParse(Object? raw) {
+    if (raw is! Map) return null;
+    final contentUri = _asNonEmptyString(raw['contentUri']);
+    if (contentUri == null) return null;
+
+    return ExternalAudioRequest(
+      contentUri: contentUri,
+      mediaStoreId: _asInt(raw['mediaStoreId']),
+      displayName: _asNonEmptyString(raw['displayName']),
+      title: _asNonEmptyString(raw['title']),
+      artist: _asNonEmptyString(raw['artist']),
+      album: _asNonEmptyString(raw['album']),
+      durationMs: _asInt(raw['durationMs']),
+      mimeType: _asNonEmptyString(raw['mimeType']),
+      sizeBytes: _asInt(raw['sizeBytes']),
+      error: _asNonEmptyString(raw['error']),
+    );
+  }
+
+  final String contentUri;
+  final int? mediaStoreId;
+  final String? displayName;
+  final String? title;
+  final String? artist;
+  final String? album;
+  final int? durationMs;
+  final String? mimeType;
+  final int? sizeBytes;
+  final String? error;
+}
+
 enum RingtoneResult {
   success,
   cancelled,
@@ -182,6 +227,9 @@ abstract class MediaStoreClient {
   Future<DeviceDeleteResult> deleteTrackFromDevice({
     required String contentUri,
   });
+  Future<ExternalAudioRequest?> consumeInitialExternalAudio() async => null;
+  Stream<ExternalAudioRequest> watchExternalAudioIntents() =>
+      const Stream<ExternalAudioRequest>.empty();
   Stream<void> watchMediaStoreChanges();
 }
 
@@ -189,15 +237,20 @@ class MethodChannelMediaStoreClient implements MediaStoreClient {
   MethodChannelMediaStoreClient({
     MethodChannel? methodChannel,
     EventChannel? eventChannel,
+    EventChannel? externalAudioEventChannel,
   }) : _methodChannel =
            methodChannel ??
            const MethodChannel(AppConstants.mediaStoreMethodChannel),
        _eventChannel =
            eventChannel ??
-           const EventChannel(AppConstants.mediaStoreEventChannel);
+           const EventChannel(AppConstants.mediaStoreEventChannel),
+       _externalAudioEventChannel =
+           externalAudioEventChannel ??
+           const EventChannel(AppConstants.externalAudioEventChannel);
 
   final MethodChannel _methodChannel;
   final EventChannel _eventChannel;
+  final EventChannel _externalAudioEventChannel;
 
   // Bounded LRU cache for decoded local artwork thumbnails.
   static const int _maxArtCacheEntries = 140;
@@ -205,6 +258,7 @@ class MethodChannelMediaStoreClient implements MediaStoreClient {
       LinkedHashMap<String, Uint8List?>();
   final Map<String, Future<Uint8List?>> _inFlightArt = {};
   Stream<void>? _mediaStoreChangesStream;
+  Stream<ExternalAudioRequest>? _externalAudioIntentsStream;
 
   // Key by contentUri so untagged tracks sharing a folder-level albumId never collide.
   static String _artCacheKey(String contentUri, int size) =>
@@ -491,6 +545,30 @@ class MethodChannelMediaStoreClient implements MediaStoreClient {
       errorLog: 'Failed to delete track from device',
     );
     return DeviceDeleteResult.parse(raw);
+  }
+
+  @override
+  Future<ExternalAudioRequest?> consumeInitialExternalAudio() async {
+    final raw = await _invokePlatformSafe<Object?>(
+      'consumeInitialExternalAudio',
+      errorLog: 'Failed to read initial external audio intent',
+    );
+    return ExternalAudioRequest.tryParse(raw);
+  }
+
+  @override
+  Stream<ExternalAudioRequest> watchExternalAudioIntents() {
+    return _externalAudioIntentsStream ??= _externalAudioEventChannel
+        .receiveBroadcastStream()
+        .map(ExternalAudioRequest.tryParse)
+        .where((request) => request != null)
+        .cast<ExternalAudioRequest>()
+        .handleError((Object error) {
+          AppLogger.debug(
+            'MediaStoreChannel',
+            'External audio intent stream error ignored: $error',
+          );
+        });
   }
 
   @override

@@ -3,7 +3,8 @@ import '../../../core/constants/app_constants.dart';
 enum PlaybackContextType {
   library(AppConstants.libraryContextWireValue),
   playlist('playlist'),
-  search('search');
+  search('search'),
+  external('external');
 
   const PlaybackContextType(this.wireValue);
   final String wireValue;
@@ -13,6 +14,7 @@ enum PlaybackContextType {
       AppConstants.libraryContextWireValue => PlaybackContextType.library,
       'playlist' => PlaybackContextType.playlist,
       'search' => PlaybackContextType.search,
+      'external' => PlaybackContextType.external,
       _ => null,
     };
   }
@@ -69,6 +71,11 @@ class PlaybackContext {
       id = query,
       label = 'Search results';
 
+  const PlaybackContext.external()
+    : type = PlaybackContextType.external,
+      id = null,
+      label = 'External file';
+
   final PlaybackContextType type;
   final String? id;
   final String? label;
@@ -77,6 +84,7 @@ class PlaybackContext {
     PlaybackContextType.library => 'Library',
     PlaybackContextType.playlist => label ?? 'Playlist',
     PlaybackContextType.search => 'Search results',
+    PlaybackContextType.external => label ?? 'External file',
   };
 
   bool matchesSource(PlaybackContextType sourceType, [String? sourceId]) {

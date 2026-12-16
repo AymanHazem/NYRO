@@ -19,7 +19,9 @@ GoRouter createNyroRouter() {
   return GoRouter(
     navigatorKey: rootNavigatorKey,
     initialLocation: '/library',
+    onException: (_, _, router) => router.go('/library'),
     routes: [
+      GoRoute(path: '/', redirect: (_, _) => '/library'),
       StatefulShellRoute(
         builder: (context, state, navigationShell) {
           return NyroAppShell(navigationShell: navigationShell);

@@ -66,29 +66,31 @@ Future<void> showTrackActionsSheet({
                       }
                     },
                   ),
-                ListTile(
-                  leading: const Icon(Icons.playlist_add_outlined),
-                  title: const Text('Add to playlist'),
-                  onTap: () {
-                    Navigator.pop(sheetContext);
-                    showAddToPlaylistSheet(
-                      context: context,
-                      trackIds: [track.id],
-                    );
-                  },
-                ),
-                ListTile(
-                  leading: const Icon(Icons.edit_outlined),
-                  title: const Text('Rename track'),
-                  onTap: () {
-                    Navigator.pop(sheetContext);
-                    showRenameTrackDialog(
-                      context: context,
-                      ref: ref,
-                      track: track,
-                    );
-                  },
-                ),
+                if (!track.isExternal) ...[
+                  ListTile(
+                    leading: const Icon(Icons.playlist_add_outlined),
+                    title: const Text('Add to playlist'),
+                    onTap: () {
+                      Navigator.pop(sheetContext);
+                      showAddToPlaylistSheet(
+                        context: context,
+                        trackIds: [track.id],
+                      );
+                    },
+                  ),
+                  ListTile(
+                    leading: const Icon(Icons.edit_outlined),
+                    title: const Text('Rename track'),
+                    onTap: () {
+                      Navigator.pop(sheetContext);
+                      showRenameTrackDialog(
+                        context: context,
+                        ref: ref,
+                        track: track,
+                      );
+                    },
+                  ),
+                ],
                 if (track.isAvailable) ...[
                   ListTile(
                     leading: const Icon(Icons.notifications_active_outlined),
@@ -171,25 +173,27 @@ Future<void> showTrackActionsSheet({
                     showTrackDetailsSheet(context: context, track: track);
                   },
                 ),
-                const Divider(),
-                ListTile(
-                  leading: Icon(
-                    Icons.delete_outline_rounded,
-                    color: tokens.error,
+                if (!track.isExternal) ...[
+                  const Divider(),
+                  ListTile(
+                    leading: Icon(
+                      Icons.delete_outline_rounded,
+                      color: tokens.error,
+                    ),
+                    title: Text(
+                      'Delete track',
+                      style: TextStyle(color: tokens.error),
+                    ),
+                    onTap: () {
+                      Navigator.pop(sheetContext);
+                      showDeleteTrackDialog(
+                        context: context,
+                        ref: ref,
+                        track: track,
+                      );
+                    },
                   ),
-                  title: Text(
-                    'Delete track',
-                    style: TextStyle(color: tokens.error),
-                  ),
-                  onTap: () {
-                    Navigator.pop(sheetContext);
-                    showDeleteTrackDialog(
-                      context: context,
-                      ref: ref,
-                      track: track,
-                    );
-                  },
-                ),
+                ],
               ],
             ),
           ),

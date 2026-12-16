@@ -5,8 +5,10 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/constants/app_constants.dart';
+import '../core/platform/media_store_channel.dart';
 import '../core/theme/nyro_theme.dart';
 import '../features/library/presentation/permission_controller.dart';
+import '../shared/widgets/nyro_feedback.dart';
 import 'app_router.dart';
 import 'providers.dart';
 
@@ -18,7 +20,9 @@ final List<Locale> nyroSupportedLocales = List<Locale>.unmodifiable([
 ]);
 
 class NyroApp extends ConsumerStatefulWidget {
-  const NyroApp({super.key});
+  const NyroApp({super.key, this.openPlayerOnStart = false});
+
+  final bool openPlayerOnStart;
 
   @override
   ConsumerState<NyroApp> createState() => _NyroAppState();
@@ -26,6 +30,7 @@ class NyroApp extends ConsumerStatefulWidget {
 
 class _NyroAppState extends ConsumerState<NyroApp> with WidgetsBindingObserver {
   late final GoRouter _router;
+  StreamSubscription<ExternalAudioRequest>? _externalAudioSub;
   bool _hasPersistedSinceResume = false;
 
   @override
@@ -33,10 +38,52 @@ class _NyroAppState extends ConsumerState<NyroApp> with WidgetsBindingObserver {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _router = createNyroRouter();
+    _externalAudioSub = ref
+        .read(mediaStoreClientProvider)
+        .watchExternalAudioIntents()
+        .listen(_handleExternalAudioIntent);
+    if (widget.openPlayerOnStart) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _openPlayerIfNeeded();
+      });
+    }
+  }
+
+  void _handleExternalAudioIntent(ExternalAudioRequest request) {
+    unawaited(_playExternalAudioRequest(request));
+  }
+
+  Future<void> _playExternalAudioRequest(ExternalAudioRequest request) async {
+    final played = await ref
+        .read(playbackHandlerProvider)
+        .playExternalAudio(request);
+    if (!mounted) return;
+    if (played) {
+      _openPlayerIfNeeded();
+    } else {
+      final navContext = _router.routerDelegate.navigatorKey.currentContext;
+      if (navContext != null && navContext.mounted) {
+        showNyroSnackBar(
+          navContext,
+          request.error ?? 'Unable to open this audio file.',
+        );
+      }
+    }
+  }
+
+  void _openPlayerIfNeeded() {
+    final config = _router.routerDelegate.currentConfiguration;
+    final topLocation = config.isNotEmpty
+        ? config.last.matchedLocation
+        : config.uri.path;
+    if (topLocation != '/player') {
+      _router.push('/player');
+    }
   }
 
   @override
   void dispose() {
+    _externalAudioSub?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     _router.dispose();
     super.dispose();

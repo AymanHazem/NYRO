@@ -22,6 +22,7 @@ class BootstrapResult {
     required this.playbackHandler,
     required this.scanCoordinator,
     required this.initialLibrarySortMode,
+    this.launchedWithExternalAudio = false,
   });
 
   final AppDatabase database;
@@ -29,6 +30,7 @@ class BootstrapResult {
   final MusicAudioHandler playbackHandler;
   final ScanCoordinator scanCoordinator;
   final LibrarySortMode initialLibrarySortMode;
+  final bool launchedWithExternalAudio;
 }
 
 Future<BootstrapResult> bootstrapNyro() async {
@@ -95,8 +97,18 @@ Future<BootstrapResult> bootstrapNyro() async {
   final initialLibrarySortMode =
       await sortModeFuture ?? LibrarySortMode.recentlyAdded;
 
-  // Restore last track & position in paused state (never autoplays).
-  unawaited(audioHandler.restoreSavedState());
+  final initialExternalAudio = await mediaStoreClient
+      .consumeInitialExternalAudio();
+  var launchedWithExternalAudio = false;
+  if (initialExternalAudio != null) {
+    launchedWithExternalAudio = await audioHandler.playExternalAudio(
+      initialExternalAudio,
+    );
+  }
+  if (!launchedWithExternalAudio) {
+    // Restore last track & position in paused state (never autoplays).
+    unawaited(audioHandler.restoreSavedState());
+  }
 
   return BootstrapResult(
     database: database,
@@ -104,5 +116,6 @@ Future<BootstrapResult> bootstrapNyro() async {
     playbackHandler: audioHandler,
     scanCoordinator: scanCoordinator,
     initialLibrarySortMode: initialLibrarySortMode,
+    launchedWithExternalAudio: launchedWithExternalAudio,
   );
 }

@@ -1,6 +1,7 @@
 package dev.nyro.musicplayer
 
 import android.content.Context
+import android.content.Intent
 import android.graphics.Color
 import android.os.Bundle
 import androidx.activity.SystemBarStyle
@@ -30,6 +31,11 @@ class MainActivity : AudioServiceFragmentActivity() {
         if (!flutterEngine.plugins.has(NyroMediaPlugin::class.java)) {
             flutterEngine.plugins.add(NyroMediaPlugin())
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        setIntent(intent)
+        super.onNewIntent(intent)
     }
 
     private fun migrateLegacyPlaybackChannelOnce() {

@@ -66,6 +66,7 @@ class MusicAudioHandler extends BaseAudioHandler
   bool _isStopping = false;
   bool _isStopped = false;
   int _playbackEpoch = 0;
+  int _nextExternalTrackId = -1;
   Set<int> _favoriteTrackIds = const {};
 
   late final StreamSubscription<AudioEngineState> _engineStateSub;
@@ -298,6 +299,96 @@ class MusicAudioHandler extends BaseAudioHandler
     await persistNow();
   }
 
+  /// Plays an audio file received from an external Android `ACTION_VIEW` intent
+  /// without inserting temporary files into the permanent library database.
+  Future<bool> playExternalAudio(ExternalAudioRequest request) async {
+    final uri = Uri.tryParse(request.contentUri);
+    final scheme = uri?.scheme.toLowerCase();
+    if (uri == null || (scheme != 'content' && scheme != 'file')) {
+      _setPlaybackError('This audio link or file cannot be opened by NYRO.');
+      return false;
+    }
+
+    if (request.error != null) {
+      _setPlaybackError(request.error!);
+      return false;
+    }
+
+    final callEpoch = ++_playbackEpoch;
+    _saveCurrentResumePositionIfEnabled();
+
+    Track? matchedLibraryTrack;
+    try {
+      matchedLibraryTrack = await _libraryRepository.findMatchingAvailableTrack(
+        contentUri: request.contentUri,
+        mediaStoreId: request.mediaStoreId,
+        title: request.title,
+        displayName: request.displayName,
+        sizeBytes: request.sizeBytes,
+        durationMs: request.durationMs,
+      );
+    } catch (e) {
+      AppLogger.debug(
+        'MusicAudioHandler',
+        'External track library lookup skipped: $e',
+      );
+    }
+    if (_playbackEpoch != callEpoch) return false;
+
+    if (matchedLibraryTrack != null) {
+      final libraryTracks = await _libraryRepository.getOrderedTracks();
+      if (_playbackEpoch != callEpoch) return false;
+      final sortMode =
+          await _libraryRepository.getLibrarySortMode() ??
+          LibrarySortMode.recentlyAdded;
+      if (_playbackEpoch != callEpoch) return false;
+      final sortedLibrary = sortLibraryTracks(libraryTracks, sortMode);
+      final sourceTracks =
+          sortedLibrary.any((t) => t.id == matchedLibraryTrack!.id)
+          ? sortedLibrary
+          : [matchedLibraryTrack];
+      await playFromSource(
+        sourceTracks: sourceTracks,
+        startTrackId: matchedLibraryTrack.id,
+        context: const PlaybackContext.library(),
+      );
+      return true;
+    }
+
+    final track = Track.external(
+      id: _nextExternalTrackId--,
+      contentUri: request.contentUri,
+      title: request.title,
+      artist: request.artist,
+      album: request.album,
+      durationMs: request.durationMs,
+      mimeType: request.mimeType,
+      sizeBytes: request.sizeBytes,
+    );
+
+    final nextQueue = PlaybackQueue.fromSource(
+      sourceTracks: [track],
+      startTrackId: track.id,
+      context: const PlaybackContext.external(),
+      shuffle: _snapshot.isShuffled,
+      repeatMode: _snapshot.repeatMode,
+    );
+
+    _emitPosition(Duration.zero);
+    _emitSnapshot(
+      _snapshot.copyWith(
+        queue: nextQueue,
+        speed: AppConstants.defaultPlaybackSpeed,
+        duration: track.duration,
+        clearError: true,
+        resumePositionEnabled: false,
+      ),
+    );
+    _sessionPublisher.publishQueue(_snapshot.queue);
+    await _prepareCurrentTrack(initialPosition: Duration.zero, autoPlay: true);
+    return true;
+  }
+
   @override
   Future<void> play() async {
     if (!_snapshot.hasTrack) return;
@@ -491,7 +582,7 @@ class MusicAudioHandler extends BaseAudioHandler
     switch (name) {
       case customActionToggleFavorite:
         final track = _snapshot.currentTrack;
-        if (track == null) return null;
+        if (track == null || track.isExternal) return false;
         final isNowFavorite = await _playlistRepository.toggleFavoriteTrack(
           track.id,
         );
@@ -694,8 +785,9 @@ class MusicAudioHandler extends BaseAudioHandler
   }
 
   Future<bool> toggleResumePosition() async {
-    final trackId = _snapshot.currentTrack?.id;
-    if (trackId == null) return false;
+    final track = _snapshot.currentTrack;
+    if (track == null || track.isExternal) return false;
+    final trackId = track.id;
     await _resumeStore.ensureLoaded();
     if (_snapshot.currentTrack?.id != trackId) return false;
 
@@ -709,15 +801,21 @@ class MusicAudioHandler extends BaseAudioHandler
   }
 
   void _saveCurrentResumePositionIfEnabled({int? overridePositionMs}) {
-    final currentId = _snapshot.currentTrack?.id;
+    final track = _snapshot.currentTrack;
+    if (track == null || track.isExternal) return;
     final posMs = overridePositionMs ?? _lastPosition.inMilliseconds;
-    if (_resumeStore.recordIfEnabled(currentId, posMs)) {
+    if (_resumeStore.recordIfEnabled(track.id, posMs)) {
       _resumeStore.persistInBackground();
     }
   }
 
   Future<void> persistNow() async {
-    final currentId = _snapshot.currentTrack?.id;
+    final currentTrack = _snapshot.currentTrack;
+    if (currentTrack?.isExternal == true ||
+        _snapshot.queue.context.type == PlaybackContextType.external) {
+      return;
+    }
+    final currentId = currentTrack?.id;
     if (_resumeStore.recordIfEnabled(currentId, _lastPosition.inMilliseconds)) {
       await _resumeStore.persist();
     }

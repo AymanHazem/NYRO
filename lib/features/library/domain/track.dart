@@ -2,6 +2,8 @@ import '../../../core/constants/app_constants.dart';
 import '../../../core/database/app_database.dart';
 
 class Track {
+  static const String externalVolumeName = '__external__';
+
   const Track({
     required this.id,
     required this.volumeName,
@@ -50,6 +52,34 @@ class Track {
     );
   }
 
+  factory Track.external({
+    required int id,
+    required String contentUri,
+    String? title,
+    String? artist,
+    String? album,
+    int? durationMs,
+    String? mimeType,
+    int? sizeBytes,
+  }) {
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    return Track(
+      id: id < 0 ? id : -id.abs() - 1,
+      volumeName: externalVolumeName,
+      mediaStoreId: 0,
+      contentUri: contentUri,
+      title: title,
+      artist: artist,
+      album: album,
+      durationMs: durationMs,
+      mimeType: mimeType,
+      sizeBytes: sizeBytes,
+      isAvailable: true,
+      createdAtMs: nowMs,
+      updatedAtMs: nowMs,
+    );
+  }
+
   final int id;
   final String volumeName;
   final int mediaStoreId;
@@ -70,6 +100,8 @@ class Track {
   final bool hasCustomTitle;
   final int createdAtMs;
   final int updatedAtMs;
+
+  bool get isExternal => id < 0 || volumeName == externalVolumeName;
 
   bool get isTooShort {
     final ms = durationMs;

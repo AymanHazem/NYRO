@@ -157,6 +157,81 @@ class LibraryDao extends DatabaseAccessor<AppDatabase> with _$LibraryDaoMixin {
     )..where((t) => t.id.equals(trackId))).getSingleOrNull();
   }
 
+  Future<TrackRow?> getAvailableTrackByContentUri(String contentUri) {
+    return (select(tracks)
+          ..where(
+            (t) => t.contentUri.equals(contentUri) & t.isAvailable.equals(true),
+          )
+          ..limit(1))
+        .getSingleOrNull();
+  }
+
+  /// Resolves an incoming external audio URI back to an existing available
+  /// library track by exact URI, MediaStore ID, or unique file fingerprint.
+  Future<TrackRow?> findMatchingAvailableTrack({
+    required String contentUri,
+    int? mediaStoreId,
+    String? title,
+    String? displayName,
+    int? sizeBytes,
+    int? durationMs,
+  }) async {
+    final byUri = await getAvailableTrackByContentUri(contentUri);
+    if (byUri != null) return byUri;
+
+    if (mediaStoreId != null && mediaStoreId > 0) {
+      final byMediaId =
+          await (select(tracks)
+                ..where(
+                  (t) =>
+                      t.mediaStoreId.equals(mediaStoreId) &
+                      t.isAvailable.equals(true),
+                )
+                ..limit(1))
+              .getSingleOrNull();
+      if (byMediaId != null) return byMediaId;
+    }
+
+    if (sizeBytes != null && sizeBytes > 0) {
+      final candidates =
+          await (select(tracks)..where(
+                (t) =>
+                    t.sizeBytes.equals(sizeBytes) & t.isAvailable.equals(true),
+              ))
+              .get();
+      if (candidates.isNotEmpty) {
+        final normalizedTitles = <String>{
+          if (title != null && title.trim().isNotEmpty)
+            title.trim().toLowerCase(),
+          if (displayName != null && displayName.trim().isNotEmpty)
+            displayName.trim().toLowerCase(),
+        };
+        if (normalizedTitles.isNotEmpty) {
+          final titleMatches = candidates
+              .where(
+                (row) =>
+                    row.title != null &&
+                    normalizedTitles.contains(row.title!.trim().toLowerCase()),
+              )
+              .toList();
+          if (titleMatches.length == 1) return titleMatches.first;
+        }
+        if (durationMs != null && durationMs > 0) {
+          final durationMatches = candidates
+              .where(
+                (row) =>
+                    row.durationMs != null &&
+                    (row.durationMs! - durationMs).abs() <= 2000,
+              )
+              .toList();
+          if (durationMatches.length == 1) return durationMatches.first;
+        }
+      }
+    }
+
+    return null;
+  }
+
   /// Upserts a batch of MediaStore items transactionally.
   ///
   /// Existing rows preserve their [LibraryOrders] position; genuinely new rows

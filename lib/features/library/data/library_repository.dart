@@ -36,6 +36,30 @@ class LibraryRepository {
     return row == null ? null : Track.fromRow(row);
   }
 
+  Future<Track?> getAvailableTrackByContentUri(String contentUri) async {
+    final row = await _dao.getAvailableTrackByContentUri(contentUri);
+    return row == null ? null : Track.fromRow(row);
+  }
+
+  Future<Track?> findMatchingAvailableTrack({
+    required String contentUri,
+    int? mediaStoreId,
+    String? title,
+    String? displayName,
+    int? sizeBytes,
+    int? durationMs,
+  }) async {
+    final row = await _dao.findMatchingAvailableTrack(
+      contentUri: contentUri,
+      mediaStoreId: mediaStoreId,
+      title: title,
+      displayName: displayName,
+      sizeBytes: sizeBytes,
+      durationMs: durationMs,
+    );
+    return row == null ? null : Track.fromRow(row);
+  }
+
   Future<List<int>> upsertScannedBatch(
     List<UpsertTrackInput> items, {
     int? nowMs,

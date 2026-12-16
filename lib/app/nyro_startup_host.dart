@@ -77,7 +77,7 @@ class _NyroStartupHostState extends State<NyroStartupHost> {
           bootstrap.initialLibrarySortMode,
         ),
       ],
-      child: const NyroApp(),
+      child: NyroApp(openPlayerOnStart: bootstrap.launchedWithExternalAudio),
     );
   }
 

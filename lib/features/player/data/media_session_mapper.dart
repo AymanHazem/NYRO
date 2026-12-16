@@ -158,13 +158,14 @@ abstract final class MediaSessionMapper {
     // Use MediaAction.playPause on the notification play/pause control so
     // audio_service emits KEYCODE_MEDIA_PLAY_PAUSE (85) instead of
     // KEYCODE_MUTE (91), which Android 14/15 MediaController drops on lock screen.
+    final isExternal = snapshot.currentTrack?.isExternal ?? false;
     final controls = <MediaControl>[
       MediaControl.skipToPrevious.copyWith(
         androidIcon: 'drawable/ic_media_prev',
       ),
       playing ? _pauseControl : _playControl,
       MediaControl.skipToNext.copyWith(androidIcon: 'drawable/ic_media_next'),
-      favoriteControl,
+      if (!isExternal) favoriteControl,
       repeatControl,
     ];
 

@@ -213,7 +213,8 @@ class FullPlayerScreen extends ConsumerWidget {
                         ),
                       ),
                       const SizedBox(width: NyroSpacing.xs),
-                      _FavoriteToggleButton(track: track),
+                      if (!track.isExternal)
+                        _FavoriteToggleButton(track: track),
                     ],
                   );
 
@@ -339,30 +340,32 @@ class FullPlayerScreen extends ConsumerWidget {
                               ),
                             ),
                           ),
-                          NyroModeToggleButton(
-                            icon: snapshot.resumePositionEnabled
-                                ? Icons.bookmark_rounded
-                                : Icons.bookmark_border_rounded,
-                            active: snapshot.resumePositionEnabled,
-                            tooltip: snapshot.resumePositionEnabled
-                                ? 'Resume position on'
-                                : 'Resume where you stopped',
-                            onPressed: () {
-                              HapticFeedback.selectionClick();
-                              handler.toggleResumePosition();
-                            },
-                          ),
-                          IconButton(
-                            tooltip: 'Add to playlist',
-                            onPressed: () => showAddToPlaylistSheet(
-                              context: context,
-                              trackIds: [track.id],
+                          if (!track.isExternal) ...[
+                            NyroModeToggleButton(
+                              icon: snapshot.resumePositionEnabled
+                                  ? Icons.bookmark_rounded
+                                  : Icons.bookmark_border_rounded,
+                              active: snapshot.resumePositionEnabled,
+                              tooltip: snapshot.resumePositionEnabled
+                                  ? 'Resume position on'
+                                  : 'Resume where you stopped',
+                              onPressed: () {
+                                HapticFeedback.selectionClick();
+                                handler.toggleResumePosition();
+                              },
                             ),
-                            icon: Icon(
-                              Icons.playlist_add_rounded,
-                              color: tokens.inkSecondary,
+                            IconButton(
+                              tooltip: 'Add to playlist',
+                              onPressed: () => showAddToPlaylistSheet(
+                                context: context,
+                                trackIds: [track.id],
+                              ),
+                              icon: Icon(
+                                Icons.playlist_add_rounded,
+                                color: tokens.inkSecondary,
+                              ),
                             ),
-                          ),
+                          ],
                           Flexible(
                             child: Tooltip(
                               message: 'Open queue',

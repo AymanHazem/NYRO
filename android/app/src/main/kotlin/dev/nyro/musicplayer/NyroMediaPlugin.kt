@@ -13,15 +13,19 @@ import io.flutter.embedding.engine.plugins.activity.ActivityPluginBinding
 import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
+import io.flutter.plugin.common.PluginRegistry
 
 class NyroMediaPlugin :
     FlutterPlugin,
     ActivityAware,
-    MethodChannel.MethodCallHandler {
+    MethodChannel.MethodCallHandler,
+    PluginRegistry.NewIntentListener {
 
     companion object {
         const val METHOD_CHANNEL_NAME = "dev.nyro.musicplayer/media_store"
         const val EVENT_CHANNEL_NAME = "dev.nyro.musicplayer/media_store_events"
+        const val EXTERNAL_AUDIO_EVENT_CHANNEL_NAME =
+            "dev.nyro.musicplayer/external_audio_events"
     }
 
     private class EngineScope(
@@ -32,25 +36,31 @@ class NyroMediaPlugin :
         val artwork: MediaArtworkLoader,
         val actions: TrackActionsHandler,
         val changeObserver: MediaStoreChangeObserver,
+        val incomingAudio: IncomingAudioIntentHandler,
         val methodChannel: MethodChannel,
         val eventChannel: EventChannel,
+        val externalAudioEventChannel: EventChannel,
     ) {
         fun dispose() {
             changeObserver.dispose()
+            incomingAudio.dispose()
             methodChannel.setMethodCallHandler(null)
             eventChannel.setStreamHandler(null)
+            externalAudioEventChannel.setStreamHandler(null)
             dispatcher.shutdown()
         }
     }
 
     private class ActivityBindings(
+        val binding: ActivityPluginBinding,
         val activity: Activity,
         val audioPermissionsLauncher: ActivityResultLauncher<Array<String>>?,
         val writeStorageLauncher: ActivityResultLauncher<Array<String>>?,
         val intentSenderLauncher: ActivityResultLauncher<IntentSenderRequest>?,
         val writeSettingsLauncher: ActivityResultLauncher<Intent>?,
     ) {
-        fun unregister() {
+        fun unregister(newIntentListener: PluginRegistry.NewIntentListener) {
+            binding.removeOnNewIntentListener(newIntentListener)
             audioPermissionsLauncher?.unregister()
             writeStorageLauncher?.unregister()
             intentSenderLauncher?.unregister()
@@ -73,6 +83,7 @@ class NyroMediaPlugin :
             dispatcher = dispatcher,
         )
         val changeObserver = MediaStoreChangeObserver(appContext, dispatcher.mainHandler())
+        val incomingAudio = IncomingAudioIntentHandler(appContext, dispatcher)
 
         val methodChannel = MethodChannel(binding.binaryMessenger, METHOD_CHANNEL_NAME).also {
             it.setMethodCallHandler(this)
@@ -80,6 +91,10 @@ class NyroMediaPlugin :
         val eventChannel = EventChannel(binding.binaryMessenger, EVENT_CHANNEL_NAME).also {
             it.setStreamHandler(changeObserver)
         }
+        val externalAudioEventChannel =
+            EventChannel(binding.binaryMessenger, EXTERNAL_AUDIO_EVENT_CHANNEL_NAME).also {
+                it.setStreamHandler(incomingAudio)
+            }
 
         engineScope = EngineScope(
             appContext = appContext,
@@ -89,8 +104,10 @@ class NyroMediaPlugin :
             artwork = artwork,
             actions = actions,
             changeObserver = changeObserver,
+            incomingAudio = incomingAudio,
             methodChannel = methodChannel,
             eventChannel = eventChannel,
+            externalAudioEventChannel = externalAudioEventChannel,
         )
     }
 
@@ -101,11 +118,12 @@ class NyroMediaPlugin :
     }
 
     override fun onAttachedToActivity(binding: ActivityPluginBinding) {
-        attachActivity(binding.activity)
+        attachActivity(binding)
+        engineScope?.incomingAudio?.handleIntent(binding.activity.intent)
     }
 
     override fun onReattachedToActivityForConfigChanges(binding: ActivityPluginBinding) {
-        attachActivity(binding.activity)
+        attachActivity(binding)
     }
 
     override fun onDetachedFromActivityForConfigChanges() {
@@ -116,11 +134,17 @@ class NyroMediaPlugin :
         detachActivity()
     }
 
-    private fun attachActivity(hostActivity: Activity) {
+    override fun onNewIntent(intent: Intent): Boolean {
+        return engineScope?.incomingAudio?.handleIntent(intent) ?: false
+    }
+
+    private fun attachActivity(binding: ActivityPluginBinding) {
         detachActivity()
+        val hostActivity = binding.activity
+        binding.addOnNewIntentListener(this)
         val componentActivity = hostActivity as? ComponentActivity
         if (componentActivity == null) {
-            activityBindings = ActivityBindings(hostActivity, null, null, null, null)
+            activityBindings = ActivityBindings(binding, hostActivity, null, null, null, null)
             return
         }
 
@@ -152,6 +176,7 @@ class NyroMediaPlugin :
         }
 
         activityBindings = ActivityBindings(
+            binding = binding,
             activity = hostActivity,
             audioPermissionsLauncher = audioLauncher,
             writeStorageLauncher = writeStorageLauncher,
@@ -168,7 +193,7 @@ class NyroMediaPlugin :
     }
 
     private fun detachActivity() {
-        activityBindings?.unregister()
+        activityBindings?.unregister(this)
         activityBindings = null
         engineScope?.permissions?.detachActivity()
         engineScope?.actions?.detachActivity()
@@ -268,6 +293,10 @@ class NyroMediaPlugin :
             "deleteTrackFromDevice" -> {
                 val contentUri = call.requireContentUri(result) ?: return
                 scope.actions.deleteTrackFromDevice(contentUriString = contentUri, result = result)
+            }
+
+            "consumeInitialExternalAudio" -> {
+                scope.incomingAudio.consumeInitialExternalAudio(result)
             }
 
             else -> result.notImplemented()

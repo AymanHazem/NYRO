@@ -6,6 +6,8 @@ abstract final class AppConstants {
       'dev.nyro.musicplayer/media_store';
   static const String mediaStoreEventChannel =
       'dev.nyro.musicplayer/media_store_events';
+  static const String externalAudioEventChannel =
+      'dev.nyro.musicplayer/external_audio_events';
 
   static const String audioNotificationChannelId =
       'dev.nyro.musicplayer.channel.playback.v2';
